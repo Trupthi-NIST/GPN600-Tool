@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>GPN600-001 Test Tool — Release Notes</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 14px;
+      background: #f4f5f7;
+      color: #1f2328;
+      padding: 32px 24px;
+    }
+
+    header {
+      max-width: 860px;
+      margin: 0 auto 32px;
+    }
+    header h1 { font-size: 22px; font-weight: 700; color: #0066cc; }
+    header p  { margin-top: 4px; color: #656d76; font-size: 13px; }
+
+    .release {
+      max-width: 860px;
+      margin: 0 auto 24px;
+      background: #fff;
+      border: 1px solid #e1e4e8;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    .release-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 20px;
+      border-bottom: 1px solid #e1e4e8;
+      background: #f6f8fa;
+    }
+
+    .version-badge {
+      font-size: 15px;
+      font-weight: 700;
+      color: #0066cc;
+      min-width: 60px;
+    }
+
+    .release-date {
+      font-size: 12px;
+      color: #656d76;
+      margin-left: auto;
+    }
+
+    .release-tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .tag-major  { background: #dbeafe; color: #1d4ed8; }
+    .tag-minor  { background: #dcfce7; color: #15803d; }
+    .tag-patch  { background: #fef9c3; color: #854d0e; }
+
+    .release-body { padding: 16px 20px; }
+
+    .change-group { margin-bottom: 14px; }
+    .change-group:last-child { margin-bottom: 0; }
+
+    .change-group h3 {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #656d76;
+      margin-bottom: 6px;
+    }
+
+    .change-group ul {
+      list-style: none;
+      padding: 0;
+    }
+
+    .change-group ul li {
+      padding: 3px 0 3px 14px;
+      position: relative;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #1f2328;
+    }
+
+    .change-group ul li::before {
+      content: "·";
+      position: absolute;
+      left: 0;
+      color: #0066cc;
+      font-weight: 700;
+    }
+
+    .flow-box {
+      background: #f6f8fa;
+      border: 1px solid #e1e4e8;
+      border-radius: 4px;
+      padding: 10px 14px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: #1f2328;
+    }
+
+    .flow-box ol {
+      padding-left: 18px;
+    }
+
+    .flow-box ol li {
+      padding: 2px 0;
+      line-height: 1.5;
+    }
+
+    code {
+      background: #eef0f3;
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-family: "Cascadia Code", "Consolas", monospace;
+      font-size: 12px;
+      color: #cf222e;
+    }
+
+    .status-pill {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .status-verified  { background: #dcfce7; color: #15803d; }
+    .status-pending   { background: #fef9c3; color: #854d0e; }
+    .status-disabled  { background: #f1f5f9; color: #64748b; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+    th {
+      text-align: left;
+      padding: 6px 10px;
+      background: #f6f8fa;
+      border: 1px solid #e1e4e8;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #656d76;
+      font-weight: 600;
+    }
+    td {
+      padding: 6px 10px;
+      border: 1px solid #e1e4e8;
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #f9fafb; }
+
+    footer {
+      max-width: 860px;
+      margin: 24px auto 0;
+      font-size: 12px;
+      color: #656d76;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>GPN600-001 Test Tool — Release Notes</h1>
+  <p>Internal development tracker · Nidec Instruments Corporation · 2026</p>
+</header>
+
+<!-- ═══════════════════════════════════════════════════ v1.1.1 ═══ -->
+<div class="release">
+  <div class="release-header">
+    <span class="version-badge">v1.1.1</span>
+    <span class="release-tag tag-patch">Patch</span>
+    <span class="release-date">2026-05-14</span>
+  </div>
+  <div class="release-body">
+
+    <div class="change-group">
+      <h3>Changes</h3>
+      <ul>
+        <li>Unhidden <strong>Encrypt PIN Block</strong> and <strong>Decrypt PIN Block</strong> buttons — previously <code>Visibility="Collapsed"</code> pending hardware validation</li>
+        <li>Both buttons now enable/disable with connection state, consistent with all other operation buttons</li>
+        <li>Removed the suppression comment in <code>UpdateConnectionUi</code></li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Purpose</h3>
+      <ul>
+        <li>Enables §8.1 AES PIN Block hardware test run on physical GPN600-001 device</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>§8.1 Test Execution Flow</h3>
+      <div class="flow-box">
+        <ol>
+          <li><strong>Connect</strong> — USB connect + C0@2 device init</li>
+          <li><strong>Authenticate</strong> — CGQ → CGR → CG7 → CG8 (mutual auth, Ke retained)</li>
+          <li><strong>Load PIN Keys</strong> — CGS (<code>C 47H 53H</code>) loads Ke for PIN path; CGT (<code>C 47H 54H</code>) loads Kwp; tool stores Kwp internally</li>
+          <li><strong>Capture PIN</strong> — Cp0 (<code>C 70H 30H 00H 04H</code>) opens PINPAD on device; cardholder enters PIN + presses Enter</li>
+          <li><strong>Capture PAN</strong> — C90 enables mag reader; C22 polled until positive swipe; PAN buffered on device</li>
+          <li><strong>Encrypt PIN Block</strong> — CpB (<code>C 70H 42H</code>); device returns 16-byte AES-ECB(Kwp, ISO 9564 format 4 block); device clears PIN, PAN, and Kwp</li>
+          <li><strong>Decrypt PIN Block</strong> — user enters PAN manually; host performs ISO 9564 format 4 reverse (decrypt B → XOR PAN → decrypt A); plaintext PIN logged</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="change-group">
+      <h3>Files Changed</h3>
+      <ul>
+        <li><code>Views/MainWindow.xaml</code> — removed <code>Visibility="Collapsed"</code> from both buttons; title + status bar version → v1.1.1</li>
+        <li><code>Views/MainWindow.xaml.cs</code> — <code>UpdateConnectionUi</code> now enables both buttons on connect</li>
+        <li><code>GPN600-001-Testtool.csproj</code> — version fields → 1.1.1 / 1.1.1.0</li>
+        <li><code>Properties/AssemblyInfo.cs</code> — <code>AssemblyInformationalVersion</code> → "1.1.1"</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Hardware Test Status</h3>
+      <span class="status-pill status-pending">Pending Hardware Test</span>
+    </div>
+
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════ v1.1.0 ═══ -->
+<div class="release">
+  <div class="release-header">
+    <span class="version-badge">v1.1.0</span>
+    <span class="release-tag tag-minor">Minor</span>
+    <span class="release-date">2026-04-29</span>
+  </div>
+  <div class="release-body">
+
+    <div class="change-group">
+      <h3>UI Improvements</h3>
+      <ul>
+        <li>Inter font family (Regular / Medium / SemiBold / Bold) bundled inside EXE as <code>&lt;Resource&gt;</code> — renders correctly on any Windows PC without font installation</li>
+        <li>Pill-style colored background tags for log level labels (INFO, STEP, ACTION, SUCC, WARN, ERROR, SEND, RECV)</li>
+        <li>Level filter ComboBox in Activity Log header — filter by individual level or "All Levels"</li>
+        <li>Multi-segment status bar at bottom: status dot + text, device, active command, version</li>
+        <li>NidecLib version text hidden from header card (<code>Visibility="Collapsed"</code>)</li>
+        <li>Section heading renamed: "PIN Block Encryption" → "PIN Block Setup" (Encrypt/Decrypt buttons hidden pending HW test)</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Windows Properties Metadata Fixes</h3>
+      <ul>
+        <li>File version: corrected to 1.1.0.0</li>
+        <li>Product name: corrected to "GPN600-001 Testtool"</li>
+        <li>Product version: corrected to "1.1.0" (no +git hash suffix)</li>
+        <li>Language: corrected to "English (United States)"</li>
+        <li>Root cause: SDK auto-generation was unreliable for net48 target; fixed by disabling SDK auto-gen and adding <code>Properties/AssemblyInfo.cs</code> with manual attributes</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Log Audit</h3>
+      <ul>
+        <li>Removed all partner-visible log messages referencing disabled/hidden features (Encrypt PIN Block 5-second warning, Kwp retention note)</li>
+        <li>Softened internal-only messages to avoid revealing disabled feature scope to partner</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Documentation</h3>
+      <ul>
+        <li><code>USER_MANUAL.md</code> renamed → <code>GPN600-001-Testtool-v1.1.0-HANDBOOK.md</code></li>
+        <li>Handbook updated: title, system requirements, installation steps, layout diagram, §5 on fresh page, status bar section, level pill table</li>
+        <li><code>GPN600-001-Testtool-v1.1.0-HANDBOOK.pdf</code> regenerated (A4, PDF 1.4)</li>
+        <li><code>RELEASE.md</code> updated with new HANDBOOK filenames and clean-build procedure</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Files Changed</h3>
+      <ul>
+        <li><code>Views/MainWindow.xaml</code> — font, pill tags, level filter, status bar, section rename</li>
+        <li><code>Views/MainWindow.xaml.cs</code> — ICollectionView filter, SetStatus/SetCommand helpers, status bar wiring</li>
+        <li><code>Views/AlertWindow.xaml</code> — switched to <code>AppFontFamily</code></li>
+        <li><code>App.xaml</code> — <code>AppFontFamily</code> resource added</li>
+        <li><code>GPN600-001-Testtool.csproj</code> — version fields, font resource items, SDK auto-gen suppression</li>
+        <li><code>Properties/AssemblyInfo.cs</code> — new file; manual version + language attributes</li>
+        <li><code>Resources/Fonts/</code> — Inter-Regular/Medium/SemiBold/Bold.ttf + OFL.txt added</li>
+        <li><code>Models/Device/DeviceManager.cs</code> — partner-facing log cleanup</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Feature Status at Release</h3>
+      <table>
+        <thead>
+          <tr><th>Feature</th><th>Spec</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>USB Connect / Disconnect</td><td>—</td><td><span class="status-pill status-verified">Verified on HW</span></td></tr>
+          <tr><td>Master Key Injection (CGʹ)</td><td>§6.2</td><td><span class="status-pill status-verified">Verified on HW</span></td></tr>
+          <tr><td>Device Authentication (CGQ→CGR→CG7→CG8)</td><td>§6.4, §7</td><td><span class="status-pill status-verified">Verified on HW</span></td></tr>
+          <tr><td>PIN Block Encryption §8.1 (CGS→CGT→Cp0→C90→C22→CpB + decrypt)</td><td>§8.1</td><td><span class="status-pill status-disabled">Hidden — awaiting HW test</span></td></tr>
+          <tr><td>Offline PIN Verify (Cn0→Cn6→CnZ→CnA→CnB→CnC→CnQ→Cp0→Cp1→CnF)</td><td>-01 §8.17.12</td><td><span class="status-pill status-pending">Implemented — awaiting HW test</span></td></tr>
+          <tr><td>EMV TAG Encryption §8.2</td><td>§8.2</td><td><span class="status-pill status-disabled">Not started</span></td></tr>
+          <tr><td>Encrypted Mag-stripe Read §8.3</td><td>§8.3</td><td><span class="status-pill status-disabled">Not started</span></td></tr>
+          <tr><td>DUKPT Key Injection</td><td>§10.1</td><td><span class="status-pill status-disabled">Not started</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════ v1.0.0 ═══ -->
+<div class="release">
+  <div class="release-header">
+    <span class="version-badge">v1.0.0</span>
+    <span class="release-tag tag-major">Major</span>
+    <span class="release-date">2026-04-01</span>
+  </div>
+  <div class="release-body">
+
+    <div class="change-group">
+      <h3>Initial Release</h3>
+      <ul>
+        <li>USB connect / disconnect via <code>NidecLib.dll</code> P/Invoke (PID 1105, VID 077A)</li>
+        <li>Vendor init command C0@2 sent automatically on connect</li>
+        <li>Master Key (Km) injection via CGʹ — TR-31 AES-128, one-shot per device lifecycle</li>
+        <li>Full device authentication sequence: CGQ → CGR → CG7 → CG8 (mutual auth with RndDt_B verification)</li>
+        <li>PIN Block §8.1 implemented end-to-end: CGS → CGT → Cp0 → C90/C22 → CpB + host-side ISO 9564 format 4 decrypt</li>
+        <li>Offline PIN Test implemented: Cn0 → Cn6 → CnZ → CnA → CnB → CnC → CnQ → Cp0 → Cp1 polling → CnF</li>
+        <li>Activity Log with SEND/RECV raw bytes, auto-scroll, clear button</li>
+        <li>WPF UI: Inter font, two-tab layout, connection status badge</li>
+      </ul>
+    </div>
+
+    <div class="change-group">
+      <h3>Feature Status at Release</h3>
+      <table>
+        <thead>
+          <tr><th>Feature</th><th>Spec</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>USB Connect / Disconnect</td><td>—</td><td><span class="status-pill status-verified">Verified on HW</span></td></tr>
+          <tr><td>Master Key Injection (CGʹ)</td><td>§6.2</td><td><span class="status-pill status-verified">Verified on HW</span></td></tr>
+          <tr><td>Device Authentication (CGQ→CGR→CG7→CG8)</td><td>§6.4, §7</td><td><span class="status-pill status-verified">Verified on HW</span></td></tr>
+          <tr><td>PIN Block Encryption §8.1</td><td>§8.1</td><td><span class="status-pill status-pending">Implemented — awaiting HW test</span></td></tr>
+          <tr><td>Offline PIN Verify</td><td>-01 §8.17.12</td><td><span class="status-pill status-pending">Implemented — awaiting HW test</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+</div>
+
+<footer>
+  Copyright © 2026 Nidec Instruments Corporation · Internal use only · Do not distribute
+</footer>
+
+</body>
+</html>

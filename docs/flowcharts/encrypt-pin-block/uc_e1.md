@@ -1,0 +1,28 @@
+# EncryptPinBlockAsync -- UC-E1: 未接続
+
+## What This UC Does
+
+**デバイス未接続で即座に DEVICE_NOT_CONNECTED_ERROR を返す。**
+
+- Precondition: デバイス未接続
+- Postcondition: 状態変化なし
+
+## Flowchart
+
+```mermaid
+flowchart TD
+    Start(["EncryptPinBlockAsync()"])
+
+    subgraph L2_DM ["Layer 2 -- DeviceManager"]
+        CHK{"IsConnected?"}
+        FAIL["Fail(DEVICE_NOT_CONNECTED_ERROR)"]
+    end
+
+    Return(["return Success=false,<br/>DEVICE_NOT_CONNECTED_ERROR (0x0003)"])
+
+    Start --> CHK -->|"No"| FAIL --> Return
+```
+
+## Annotations
+
+- Source: `DeviceManager.cs:543`

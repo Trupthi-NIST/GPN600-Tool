@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0066CC"/>
+      <stop offset="100%" stop-color="#003D7A"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E1E4E8"/>
+    </linearGradient>
+    <linearGradient id="chip" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD54F"/>
+      <stop offset="100%" stop-color="#FF9800"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="256" height="256" rx="48" fill="url(#bg)"/>
+
+  <rect x="36" y="76" width="184" height="116" rx="12" fill="url(#card)"/>
+
+  <rect x="58" y="100" width="44" height="36" rx="5" fill="url(#chip)" stroke="#8B6F00" stroke-width="1.5"/>
+  <line x1="58" y1="118" x2="102" y2="118" stroke="#8B6F00" stroke-width="1.5"/>
+  <line x1="80" y1="100" x2="80" y2="136" stroke="#8B6F00" stroke-width="1.5"/>
+
+  <rect x="58" y="156" width="162" height="6" fill="#1F2328" opacity="0.18"/>
+  <rect x="58" y="170" width="120" height="4" fill="#1F2328" opacity="0.18"/>
+  <rect x="58" y="180" width="80"  height="4" fill="#1F2328" opacity="0.18"/>
+
+  <text x="128" y="244" font-family="Arial, sans-serif" font-weight="700"
+        font-size="22" fill="#FFFFFF" text-anchor="middle"
+        letter-spacing="2">GPN600</text>
+</svg>

@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>GPN600_001_Testtool</RootNamespace>
+    <AssemblyName>GPN600-001-Testtool</AssemblyName>
+    <AssemblyTitle>GPN600-001-Testtool</AssemblyTitle>
+    <AssemblyDescription>USB Test Tool for NIDEC GPN600-001 ICCR</AssemblyDescription>
+    <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1.0</AssemblyVersion>
+    <FileVersion>1.1.1.0</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Company>NIDEC SANKYO CORPORATION</Company>
+    <Product>GPN600-001 Testtool</Product>
+    <Copyright>Copyright © 2026 Nidec Instruments Corporation</Copyright>
+    <ApplicationIcon>Resources\AppIcon.ico</ApplicationIcon>
+    <!-- Disable SDK auto-generation for these two attributes; we set them manually
+         in Properties/AssemblyInfo.cs so Windows Explorer Details shows the right values. -->
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
+    <GenerateNeutralResourcesLanguageAttribute>false</GenerateNeutralResourcesLanguageAttribute>
+  </PropertyGroup>
+
+  <!-- Build-time module editions (unified test-tool plan §3, §5). Each MODULE_* symbol gates
+       one ITestModule in ModuleRegistry AND (via file-level #if) the module's own source, so a
+       symbol left undefined physically excludes that module's code from the binary.
+       Select an edition with:  msbuild ... -p:Edition=PCILabSecurity
+       Tiers: InternalFull (default, all) / PCILabSecurity / CustomerSubset (external) / Factory. -->
+  <PropertyGroup>
+    <Edition Condition="'$(Edition)' == ''">InternalFull</Edition>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Edition)' == 'InternalFull'">
+    <DefineConstants>$(DefineConstants);MODULE_KMINJECTION;MODULE_DEVICEAUTH;MODULE_PINBLOCK;MODULE_OFFLINEPIN;MODULE_PINOPS;MODULE_KTLOAD;MODULE_EMVL2;MODULE_MAGIC;MODULE_EMVTAG;MODULE_ONLINEPIN;MODULE_DUKPT;MODULE_ENCTRACK;MODULE_FUZZING;MODULE_RAWCOMMAND</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Edition)' == 'PCILabSecurity'">
+    <DefineConstants>$(DefineConstants);MODULE_KMINJECTION;MODULE_DEVICEAUTH;MODULE_PINBLOCK;MODULE_OFFLINEPIN;MODULE_PINOPS;MODULE_EMVL2;MODULE_MAGIC;MODULE_EMVTAG</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Edition)' == 'CustomerSubset'">
+    <DefineConstants>$(DefineConstants);MODULE_KMINJECTION;MODULE_DEVICEAUTH;MODULE_PINBLOCK;MODULE_OFFLINEPIN</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Edition)' == 'Factory'">
+    <DefineConstants>$(DefineConstants);MODULE_KMINJECTION;MODULE_DEVICEAUTH;MODULE_KTLOAD;MODULE_DUKPT</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\AppIcon.ico" />
+    <Resource Include="Resources\Fonts\Inter-Regular.ttf" />
+    <Resource Include="Resources\Fonts\Inter-Medium.ttf" />
+    <Resource Include="Resources\Fonts\Inter-SemiBold.ttf" />
+    <Resource Include="Resources\Fonts\Inter-Bold.ttf" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Models\" />
+    <Folder Include="Models\Communication\" />
+    <Folder Include="Models\Device\" />
+    <Folder Include="Models\Logging\" />
+  </ItemGroup>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    <Exec Command="if exist &quot;$(ProjectDir)Lib\NidecLib.dll&quot; copy &quot;$(ProjectDir)Lib\NidecLib.dll&quot; &quot;$(TargetDir)NidecLib.dll&quot; /Y&#xD;&#xA;if exist &quot;$(ProjectDir)Lib\NIDECLIB_CONFIG.INI&quot; copy &quot;$(ProjectDir)Lib\NIDECLIB_CONFIG.INI&quot; &quot;$(TargetDir)NIDECLIB_CONFIG.INI&quot; /Y" />
+  </Target>
+
+</Project>

@@ -1,0 +1,16 @@
+# Build output
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# NidecLib runtime artifacts
+MPT200.log
+
+# IDE
+.idea/
+*.swp
+
+# Confidential / vendor IP — pull separately onto build machine
+ASL-NP-37625-*.docx
