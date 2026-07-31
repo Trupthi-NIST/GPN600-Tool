@@ -52,7 +52,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Models\" />
     <Folder Include="Models\Communication\" />
     <Folder Include="Models\Device\" />
     <Folder Include="Models\Logging\" />

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Security.Cryptography;
 
 namespace GPN600_001_Testtool.Models.Cryptography
@@ -93,6 +93,98 @@ namespace GPN600_001_Testtool.Models.Cryptography
                 rng.GetBytes(key);
             }
             return key;
+        }
+
+        //Adding new methods for AES-CBC AND AES-ECB
+        /// <summary>AES-128-CBC decrypt with given IV.</summary>
+        public static byte[] DecryptAesCbc(byte[] ciphertext, byte[] key, byte[] iv)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = key;
+                aes.IV = iv;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.None;
+                using (var decryptor = aes.CreateDecryptor())
+                {
+                    return decryptor.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
+                }
+            }
+        }
+
+        /// <summary>AES-128-CBC encrypt with given IV.</summary>
+        public static byte[] EncryptAesCbc(byte[] plaintext, byte[] key, byte[] iv)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = key;
+                aes.IV = iv;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.None;
+                using (var encryptor = aes.CreateEncryptor())
+                {
+                    return encryptor.TransformFinalBlock(plaintext, 0, plaintext.Length);
+                }
+            }
+        }
+
+        /// <summary>AES-128-ECB encrypt (any length, no padding).</summary>
+        public static byte[] EncryptAesEcb(byte[] plaintext, byte[] key)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = key;
+                aes.Mode = CipherMode.ECB;
+                aes.Padding = PaddingMode.None;
+                using (var encryptor = aes.CreateEncryptor())
+                {
+                    return encryptor.TransformFinalBlock(plaintext, 0, plaintext.Length);
+                }
+            }
+        }
+
+        /// <summary>AES-128-ECB decrypt (any length, no padding).</summary>
+        public static byte[] DecryptAesEcb(byte[] ciphertext, byte[] key)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = key;
+                aes.Mode = CipherMode.ECB;
+                aes.Padding = PaddingMode.None;
+                using (var decryptor = aes.CreateDecryptor())
+                {
+                    return decryptor.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
+                }
+            }
+        }
+
+        /// <summary>AES-CMAC (simplified — last block of CBC).</summary>
+        public static byte[] CalculateCmac(byte[] data, byte[] key)
+        {
+            byte[] iv = new byte[16];
+            int blocks = (data.Length + 15) / 16;
+            byte[] padded = new byte[blocks * 16];
+            Buffer.BlockCopy(data, 0, padded, 0, data.Length);
+            if (data.Length < padded.Length)
+                padded[data.Length] = 0x80;
+
+            byte[] encrypted = EncryptAesCbc(padded, key, iv);
+            byte[] mac = new byte[16];
+            Buffer.BlockCopy(encrypted, encrypted.Length - 16, mac, 0, 16);
+            return mac;
+        }
+
+        /// <summary>Derive DUKPT working key from BDK + KSN (simplified).</summary>
+        public static byte[] DeriveDukptKey(byte[] bdk, byte[] ksn)
+        {
+            if (bdk == null || bdk.Length != 16) return null;
+            if (ksn == null || ksn.Length != 10) return null;
+
+            byte[] ksnBlock = new byte[16];
+            Buffer.BlockCopy(ksn, 0, ksnBlock, 0, 8);
+            ksnBlock[7] &= 0xE0; // Clear counter bits
+
+            return EncryptAesEcb(ksnBlock, bdk);
         }
     }
 }
