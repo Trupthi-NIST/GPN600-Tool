@@ -1,4 +1,6 @@
 # GPN600 統合セキュリティテストツール 実装計画書
+Added by Trupthi : Currently all the encryption techniques are implemented.The DUKPT key injection is failing since it is not completely implemented (Requires addition of Key input).
+Other than that I have tested Mag/IC , Fuzzing which works. In order to test EMVL2 and some other methods the DUKPT should be success first.Fixing the DUKPT Key injection is pending.After fixing that , test it and submit it.
 
 最終更新: 2026-06-03（ASL-NP-37625-01 Rev B draft 到着に伴う改訂）
 対象プロジェクト: `C:\Users\Sekiguchi\source\repos\Tool\GPN600\GPN600-001-Testtool`
