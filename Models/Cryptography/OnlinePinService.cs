@@ -240,30 +240,28 @@ namespace GPN600_001_Testtool.Models.Cryptography
         /// XORed with PAN block: 0000 + rightmost 12 PAN digits (excl check digit).
         /// </summary>
         public static string VerifyPinBlock(
-            byte[] encryptedPinBlock, byte[] ksn, byte[] bdk, string pan)
+            byte[] encryptedPinBlock, byte[] ksn, byte[] hostKey, string pan,
+            bool hostKeyIsIpek = false)
         {
             if (encryptedPinBlock == null || encryptedPinBlock.Length != 8)
                 return "Invalid encrypted PIN block (must be 8 bytes).";
             if (ksn == null || ksn.Length != 10)
                 return "Invalid KSN (must be 10 bytes).";
-            if (bdk == null || bdk.Length != 16)
-                return "Invalid BDK (must be 16 bytes).";
-            if (string.IsNullOrEmpty(pan) || pan.Length < 13)
+            if (hostKey == null || hostKey.Length != 16)
+                return $"Invalid {(hostKeyIsIpek ? "IPEK" : "BDK")} (must be 16 bytes).";
+            if (string.IsNullOrEmpty(pan) || pan.Length < 13 || !IsDecimal(pan))
                 return "Invalid PAN (must be at least 13 digits).";
 
+            byte[] transactionKey = null;
+            byte[] pinKey = null;
+            byte[] decryptedBlock = null;
             try
             {
-                // Derive DUKPT key from BDK + KSN
-                byte[] dukptKey = Aes128Crypto.DeriveDukptKey(bdk, ksn);
-                if (dukptKey == null)
-                    return "DUKPT key derivation failed.";
-
-                // Decrypt PIN block (AES-ECB)
-                byte[] paddedBlock = new byte[16];
-                Buffer.BlockCopy(encryptedPinBlock, 0, paddedBlock, 0, 8);
-                byte[] decryptedFull = Aes128Crypto.DecryptAesEcb(paddedBlock, dukptKey);
-                byte[] decryptedBlock = new byte[8];
-                Buffer.BlockCopy(decryptedFull, 0, decryptedBlock, 0, 8);
+                transactionKey = hostKeyIsIpek
+                    ? Aes128Crypto.DeriveDukptKeyFromIpek(hostKey, ksn)
+                    : Aes128Crypto.DeriveDukptKey(hostKey, ksn);
+                pinKey = Aes128Crypto.DeriveDukptPinKey(transactionKey);
+                decryptedBlock = Aes128Crypto.DecryptTripleDesEcb(encryptedPinBlock, pinKey);
 
                 // XOR with PAN block to get clear PIN block
                 byte[] panBlock = BuildPanBlock(pan);
@@ -292,10 +290,23 @@ namespace GPN600_001_Testtool.Models.Cryptography
                     int nibble = (i % 2 == 0)
                         ? (clearPinBlock[byteIdx] >> 4) & 0x0F
                         : clearPinBlock[byteIdx] & 0x0F;
-                    pin.Append(nibble.ToString("X1"));
+                    if (nibble > 9)
+                        return $"Invalid decimal PIN digit nibble: 0x{nibble:X1}.";
+                    pin.Append(nibble.ToString("D1"));
+                }
+
+                for (int nibbleIndex = 2 + pinLength; nibbleIndex < 16; nibbleIndex++)
+                {
+                    int value = (nibbleIndex % 2 == 0)
+                        ? (clearPinBlock[nibbleIndex / 2] >> 4) & 0x0F
+                        : clearPinBlock[nibbleIndex / 2] & 0x0F;
+                    if (value != 0x0F)
+                        return $"Invalid PIN block fill nibble at position {nibbleIndex}: 0x{value:X1}.";
                 }
 
                 return $"✓ Verification OK\n"
+                    + $"  Key source: {(hostKeyIsIpek ? "IPEK" : "BDK")}\n"
+                    + "  Algorithm: ANSI X9.24-1 TDES DUKPT\n"
                     + $"  PIN Length: {pinLength}\n"
                     + $"  PIN: {pin}\n"
                     + $"  Clear PIN Block: {Aes128Crypto.BytesToHexString(clearPinBlock)}\n"
@@ -304,6 +315,12 @@ namespace GPN600_001_Testtool.Models.Cryptography
             catch (Exception ex)
             {
                 return $"Verification error: {ex.Message}";
+            }
+            finally
+            {
+                Aes128Crypto.SecureClear(transactionKey);
+                Aes128Crypto.SecureClear(pinKey);
+                Aes128Crypto.SecureClear(decryptedBlock);
             }
         }
 
@@ -319,6 +336,13 @@ namespace GPN600_001_Testtool.Models.Cryptography
 
             string panBlockHex = "0000" + panDigits;
             return Aes128Crypto.HexStringToBytes(panBlockHex);
+        }
+
+        private static bool IsDecimal(string value)
+        {
+            foreach (char c in value)
+                if (c < '0' || c > '9') return false;
+            return true;
         }
 
         private static byte[] ExtractPayload(byte[] response, int offset)
@@ -364,7 +388,9 @@ namespace GPN600_001_Testtool.Models.Cryptography
         public byte[] Mac { get; set; }
 
         public bool Success => DeviceResult != null && DeviceResult.Success
-            && EncryptedPinBlock != null;
+            && Ksn != null && Ksn.Length == 10
+            && EncryptedPinBlock != null && EncryptedPinBlock.Length == 8
+            && Mac != null && Mac.Length == 8;
     }
 
     #endregion

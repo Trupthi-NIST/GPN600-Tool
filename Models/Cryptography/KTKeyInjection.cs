@@ -392,23 +392,26 @@ namespace GPN600_001_Testtool.Models.Cryptography
         // TR-31 Key Block Header (from Fig. 10-4-5 / Fig. 10-4-7)
         private const string Tr31Kbh = "D0112K1AB00N01000105K";
 
-        // ══════════════════════════════════════════════════════════
-        // PLACEHOLDER: Replace with actual Nidec-provided cert paths
-        // ══════════════════════════════════════════════════════════
-        private const string HostCertPath = "";       // e.g. "Certs\\TR34_KDH.pfx"
-        private const string HostCertPassword = "";
-        private const string CaCertPath = "";         // e.g. "Certs\\Nidec_Root_CA.cer"
-        // ══════════════════════════════════════════════════════════
+        private readonly string _hostCertPath;
+        private readonly string _hostCertPassword;
+        private readonly string _caCertPath;
 
         private X509Certificate2 _hostCert;
         private X509Certificate2 _deviceCert;
         private X509Certificate2 _caCert;
         private byte[] _rtkrd;
 
-        public KTKeyInjection(DeviceManager deviceManager)
+        public KTKeyInjection(
+            DeviceManager deviceManager,
+            string hostCertPath,
+            string hostCertPassword,
+            string caCertPath = null)
         {
             _deviceManager = deviceManager
                 ?? throw new ArgumentNullException(nameof(deviceManager));
+            _hostCertPath = hostCertPath;
+            _hostCertPassword = hostCertPassword ?? string.Empty;
+            _caCertPath = caCertPath;
         }
 
         /// <summary>
@@ -496,25 +499,29 @@ namespace GPN600_001_Testtool.Models.Cryptography
 
         private void LoadHostCertificate()
         {
-            if (!string.IsNullOrEmpty(HostCertPath) && File.Exists(HostCertPath))
-            {
-                _hostCert = new X509Certificate2(
-                    HostCertPath, HostCertPassword,
-                    X509KeyStorageFlags.Exportable);
-                _deviceManager.Log(Logging.LogLevel.INFO,
-                    $"Host cert loaded: {_hostCert.Subject}");
-            }
-            else
-            {
-                _deviceManager.Log(Logging.LogLevel.WARN,
-                    "No host cert file — generating SELF-SIGNED ECC P-256 (testing only).");
-                _hostCert = GenerateSelfSignedEccCert(
-                    "CN=TR34 Sample KDH, O=TR34 Samples, C=US");
-            }
+            if (_hostCert != null) return;
+            if (string.IsNullOrWhiteSpace(_hostCertPath) || !File.Exists(_hostCertPath))
+                throw new FileNotFoundException(
+                    "A TR-34 KDH certificate (.pfx) with private key is required.",
+                    _hostCertPath);
 
-            if (!string.IsNullOrEmpty(CaCertPath) && File.Exists(CaCertPath))
+            _hostCert = new X509Certificate2(
+                _hostCertPath, _hostCertPassword,
+                X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+            if (!_hostCert.HasPrivateKey || _hostCert.GetECDsaPrivateKey() == null)
+                throw new InvalidOperationException(
+                    "The TR-34 KDH certificate must contain an ECDSA P-256 private key.");
+            EnsureP256Certificate(_hostCert, "KDH host");
+            _deviceManager.Log(Logging.LogLevel.INFO,
+                $"Host cert loaded: {_hostCert.Subject}");
+
+            if (!string.IsNullOrWhiteSpace(_caCertPath))
             {
-                _caCert = new X509Certificate2(CaCertPath);
+                if (!File.Exists(_caCertPath))
+                    throw new FileNotFoundException(
+                        "The configured TR-34 device CA certificate was not found.",
+                        _caCertPath);
+                _caCert = new X509Certificate2(_caCertPath);
                 _deviceManager.Log(Logging.LogLevel.INFO,
                     $"CA cert loaded: {_caCert.Subject}");
             }
@@ -556,6 +563,7 @@ namespace GPN600_001_Testtool.Models.Cryptography
             try
             {
                 _deviceCert = new X509Certificate2(credKrd);
+                EnsureP256Certificate(_deviceCert, "KRD device");
                 _deviceManager.Log(Logging.LogLevel.SUCC,
                     $"Cc1 OK — CredKRD: {_deviceCert.Subject}, "
                     + $"Serial: {_deviceCert.SerialNumber}");
@@ -570,10 +578,14 @@ namespace GPN600_001_Testtool.Models.Cryptography
             if (_caCert != null)
             {
                 bool valid = VerifyCertChain(_deviceCert, _caCert);
-                _deviceManager.Log(
-                    valid ? Logging.LogLevel.SUCC : Logging.LogLevel.WARN,
-                    valid ? "CredKRD chain verified."
-                          : "CredKRD chain verification failed (continuing).");
+                if (!valid)
+                {
+                    _deviceManager.Log(Logging.LogLevel.ERROR,
+                        "CredKRD chain verification failed.");
+                    return false;
+                }
+                _deviceManager.Log(Logging.LogLevel.SUCC,
+                    "CredKRD chain verified against configured CA.");
             }
 
             return true;
@@ -1223,15 +1235,8 @@ namespace GPN600_001_Testtool.Models.Cryptography
                     }
                 }
 
-                _deviceManager.Log(Logging.LogLevel.WARN,
-                    "OCTET STRING(16) not found in RTKRD — using last 16 bytes.");
-                if (rtkrdAsn1.Length >= 16)
-                {
-                    byte[] nonce = new byte[16];
-                    Buffer.BlockCopy(rtkrdAsn1,
-                        rtkrdAsn1.Length - 16, nonce, 0, 16);
-                    return nonce;
-                }
+                _deviceManager.Log(Logging.LogLevel.ERROR,
+                    "OCTET STRING(16) not found in RTKRD ASN.1 data.");
                 return null;
             }
             catch (Exception ex)
@@ -1247,43 +1252,33 @@ namespace GPN600_001_Testtool.Models.Cryptography
         {
             try
             {
-                X509Chain chain = new X509Chain();
-                chain.ChainPolicy.ExtraStore.Add(caCert);
-                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                chain.ChainPolicy.VerificationFlags =
-                    X509VerificationFlags.AllowUnknownCertificateAuthority;
-                return chain.Build(cert);
+                using (X509Chain chain = new X509Chain())
+                {
+                    chain.ChainPolicy.ExtraStore.Add(caCert);
+                    chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                    chain.ChainPolicy.VerificationFlags =
+                        X509VerificationFlags.AllowUnknownCertificateAuthority;
+                    if (!chain.Build(cert)) return false;
+
+                    foreach (X509ChainElement element in chain.ChainElements)
+                    {
+                        if (string.Equals(element.Certificate.Thumbprint, caCert.Thumbprint,
+                            StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    return false;
+                }
             }
             catch { return false; }
         }
 
-        #endregion
-
-        #region ── Placeholder: Self-signed ECC P-256 cert (testing only) ──
-
-        /// <summary>
-        /// Generates a self-signed ECC P-256 certificate for testing.
-        /// TODO: Remove when actual Nidec certificate is available.
-        /// </summary>
-        private static X509Certificate2 GenerateSelfSignedEccCert(string subjectName)
+        private static void EnsureP256Certificate(X509Certificate2 certificate, string name)
         {
-            using (ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256))
+            using (ECDsa key = certificate.GetECDsaPublicKey())
             {
-                CertificateRequest request = new CertificateRequest(
-                    subjectName, ecdsa, HashAlgorithmName.SHA256);
-
-                request.CertificateExtensions.Add(
-                    new X509BasicConstraintsExtension(true, false, 0, true));
-                request.CertificateExtensions.Add(
-                    new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
-
-                X509Certificate2 cert = request.CreateSelfSigned(
-                    DateTimeOffset.UtcNow.AddDays(-1),
-                    DateTimeOffset.UtcNow.AddYears(100));
-
-                byte[] pfx = cert.Export(X509ContentType.Pfx, "temp");
-                return new X509Certificate2(pfx, "temp",
-                    X509KeyStorageFlags.Exportable);
+                if (key == null || key.KeySize != 256)
+                    throw new InvalidOperationException(
+                        $"The {name} certificate must use an ECDSA P-256 public key.");
             }
         }
 

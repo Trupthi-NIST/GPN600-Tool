@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using GPN600_001_Testtool.Models.Communication;
 using GPN600_001_Testtool.Models.Device;
 using GPN600_001_Testtool.Models.Logging;
 
@@ -32,6 +33,7 @@ namespace GPN600_001_Testtool.Models.Cryptography
         public async Task<List<FuzzResult>> LenFieldMutationAsync()
         {
             var results = new List<FuzzResult>();
+            EnsureRawHidMode();
 
             // Valid command for baseline: Initialize (C 30H 40H), actual LEN=3
             byte[] validPayload = { (byte)'C', 0x30, 0x40 };
@@ -41,14 +43,17 @@ namespace GPN600_001_Testtool.Models.Cryptography
 
             _deviceManager.Log(LogLevel.INFO, "Fuzzing: LEN field mutation started...");
 
-            foreach (ushort badLen in badLens)
+            using (var transport = RawHidTransport.Open())
             {
-                var r = await SendWithCustomLenAsync(validPayload, badLen);
-                r.TestName = $"LEN=0x{badLen:X4} (actual payload={validPayload.Length})";
-                results.Add(r);
+                foreach (ushort badLen in badLens)
+                {
+                    var r = await SendWithCustomLenAsync(transport, validPayload, badLen);
+                    r.TestName = $"LEN=0x{badLen:X4} (actual payload={validPayload.Length})";
+                    results.Add(r);
 
-                _deviceManager.Log(LogLevel.INFO,
-                    $"  LEN=0x{badLen:X4}: {(r.GotResponse ? $"Response: {r.ResponseSummary}" : "No response/timeout")}");
+                    _deviceManager.Log(LogLevel.INFO,
+                        $"  LEN=0x{badLen:X4}: {(r.GotResponse ? $"Response: {r.ResponseSummary}" : "No response/timeout")}");
+                }
             }
 
             _deviceManager.Log(LogLevel.SUCC, $"LEN field mutation complete: {results.Count} tests.");
@@ -67,6 +72,7 @@ namespace GPN600_001_Testtool.Models.Cryptography
         public async Task<List<FuzzResult>> RidToggleAsync()
         {
             var results = new List<FuzzResult>();
+            EnsureRawHidMode();
 
             // Valid command payload: Status inquiry (C 31H 30H)
             byte[] validPayload = { (byte)'C', 0x31, 0x30 };
@@ -76,14 +82,17 @@ namespace GPN600_001_Testtool.Models.Cryptography
 
             _deviceManager.Log(LogLevel.INFO, "Fuzzing: R-ID toggle started...");
 
-            foreach (byte badRid in badRids)
+            using (var transport = RawHidTransport.Open())
             {
-                var r = await SendWithCustomRidAsync(validPayload, badRid);
-                r.TestName = $"R-ID=0x{badRid:X2} (valid: 0x04 or 0xFF)";
-                results.Add(r);
+                foreach (byte badRid in badRids)
+                {
+                    var r = await SendWithCustomRidAsync(transport, validPayload, badRid);
+                    r.TestName = $"R-ID=0x{badRid:X2} (valid: 0x04 or 0xFF)";
+                    results.Add(r);
 
-                _deviceManager.Log(LogLevel.INFO,
-                    $"  R-ID=0x{badRid:X2}: {(r.GotResponse ? $"Response: {r.ResponseSummary}" : "No response/timeout")}");
+                    _deviceManager.Log(LogLevel.INFO,
+                        $"  R-ID=0x{badRid:X2}: {(r.GotResponse ? $"Response: {r.ResponseSummary}" : "No response/timeout")}");
+                }
             }
 
             _deviceManager.Log(LogLevel.SUCC, $"R-ID toggle complete: {results.Count} tests.");
@@ -102,49 +111,43 @@ namespace GPN600_001_Testtool.Models.Cryptography
         public async Task<List<FuzzResult>> DleEotInjectionAsync()
         {
             var results = new List<FuzzResult>();
+            EnsureRawHidMode();
 
             byte DLE = 0x10;
             byte EOT = 0x04;
 
             _deviceManager.Log(LogLevel.INFO, "Fuzzing: DLE-EOT injection started...");
 
-            // Test 1: Standalone DLE-EOT (cancel with no active command)
-            var r1 = await SendRawAsync(new byte[] { DLE, EOT }, "DLE-EOT standalone (no active cmd)");
-            results.Add(r1);
+            using (var transport = RawHidTransport.Open())
+            {
+                // Test 1: Standalone DLE-EOT (cancel with no active command)
+                results.Add(await SendRawAsync(transport,
+                    new byte[] { DLE, EOT }, "DLE-EOT standalone (no active cmd)"));
 
-            // Test 2: DLE-EOT before a valid command
-            byte[] cmd = { (byte)'C', 0x31, 0x30 }; // Status
-            byte[] dleBeforeCmd = new byte[2 + cmd.Length];
-            dleBeforeCmd[0] = DLE;
-            dleBeforeCmd[1] = EOT;
-            Buffer.BlockCopy(cmd, 0, dleBeforeCmd, 2, cmd.Length);
-            var r2 = await SendRawAsync(dleBeforeCmd, "DLE-EOT before valid command");
-            results.Add(r2);
+                // Test 2: DLE-EOT before a valid command
+                byte[] cmd = { (byte)'C', 0x31, 0x30 }; // Status
+                byte[] dleBeforeCmd = new byte[2 + cmd.Length];
+                dleBeforeCmd[0] = DLE;
+                dleBeforeCmd[1] = EOT;
+                Buffer.BlockCopy(cmd, 0, dleBeforeCmd, 2, cmd.Length);
+                results.Add(await SendRawAsync(transport, dleBeforeCmd, "DLE-EOT before valid command"));
 
-            // Test 3: DLE-EOT injected mid-command
-            byte[] midCmd = { (byte)'C', DLE, EOT, 0x31, 0x30 };
-            var r3 = await SendRawAsync(midCmd, "DLE-EOT mid-command");
-            results.Add(r3);
+                // Test 3: DLE-EOT injected mid-command
+                results.Add(await SendRawAsync(transport,
+                    new byte[] { (byte)'C', DLE, EOT, 0x31, 0x30 }, "DLE-EOT mid-command"));
 
-            // Test 4: Valid command then DLE-EOT immediately after
-            byte[] cmdThenDle = new byte[cmd.Length + 2];
-            Buffer.BlockCopy(cmd, 0, cmdThenDle, 0, cmd.Length);
-            cmdThenDle[cmd.Length] = DLE;
-            cmdThenDle[cmd.Length + 1] = EOT;
-            var r4 = await SendRawAsync(cmdThenDle, "Valid command + DLE-EOT appended");
-            results.Add(r4);
+                // Test 4: Valid command then DLE-EOT immediately after
+                byte[] cmdThenDle = new byte[cmd.Length + 2];
+                Buffer.BlockCopy(cmd, 0, cmdThenDle, 0, cmd.Length);
+                cmdThenDle[cmd.Length] = DLE;
+                cmdThenDle[cmd.Length + 1] = EOT;
+                results.Add(await SendRawAsync(transport, cmdThenDle, "Valid command + DLE-EOT appended"));
 
-            // Test 5: Double DLE-EOT
-            var r5 = await SendRawAsync(new byte[] { DLE, EOT, DLE, EOT }, "Double DLE-EOT");
-            results.Add(r5);
-
-            // Test 6: Only DLE (no EOT)
-            var r6 = await SendRawAsync(new byte[] { DLE }, "DLE only (no EOT)");
-            results.Add(r6);
-
-            // Test 7: EOT only (no DLE)
-            var r7 = await SendRawAsync(new byte[] { EOT }, "EOT only (no DLE)");
-            results.Add(r7);
+                results.Add(await SendRawAsync(transport,
+                    new byte[] { DLE, EOT, DLE, EOT }, "Double DLE-EOT"));
+                results.Add(await SendRawAsync(transport, new byte[] { DLE }, "DLE only (no EOT)"));
+                results.Add(await SendRawAsync(transport, new byte[] { EOT }, "EOT only (no DLE)"));
+            }
 
             _deviceManager.Log(LogLevel.SUCC, $"DLE-EOT injection complete: {results.Count} tests.");
             return results;
@@ -210,34 +213,64 @@ namespace GPN600_001_Testtool.Models.Cryptography
 
         #endregion
 
-        #region ── Low-level Send Methods (using ExecuteCommand) ──
+        #region ── Low-level Send Methods ──
 
-        private async Task<FuzzResult> SendWithCustomLenAsync(byte[] payload, ushort customLen)
+        private async Task<FuzzResult> SendWithCustomLenAsync(
+            RawHidTransport transport, byte[] payload, ushort customLen)
+        {
+            byte[] report = RawHidTransport.BuildSingleReport(0x04, customLen, payload);
+            return await ExchangeRawReportAsync(transport, report);
+        }
+
+        private async Task<FuzzResult> SendWithCustomRidAsync(
+            RawHidTransport transport, byte[] payload, byte customRid)
+        {
+            byte[] report = RawHidTransport.BuildSingleReport(
+                customRid, (ushort)payload.Length, payload);
+            return await ExchangeRawReportAsync(transport, report);
+        }
+
+        private async Task<FuzzResult> SendRawAsync(
+            RawHidTransport transport, byte[] rawBytes, string testName)
+        {
+            byte[] report = RawHidTransport.BuildSingleReport(
+                0x04, (ushort)rawBytes.Length, rawBytes);
+            FuzzResult result = await ExchangeRawReportAsync(transport, report);
+            result.TestName = testName;
+            return result;
+        }
+
+        private static async Task<FuzzResult> ExchangeRawReportAsync(
+            RawHidTransport transport, byte[] report)
         {
             var result = new FuzzResult();
             try
             {
-                // Build packet with bad LEN prepended to payload
-                byte[] packet = new byte[2 + payload.Length];
-                packet[0] = (byte)(customLen >> 8);
-                packet[1] = (byte)(customLen & 0xFF);
-                Buffer.BlockCopy(payload, 0, packet, 2, payload.Length);
-
-                var response = await Task.Run(() =>
-                    _deviceManager.ExecuteCommand(packet, FuzzTimeoutMs));
+                byte[] responseReport = await transport.ExchangeReportAsync(
+                    report, (int)FuzzTimeoutMs);
+                if (responseReport == null)
+                {
+                    result.ResponseSummary = "No HID response (ignored or timeout)";
+                    return result;
+                }
 
                 result.GotResponse = true;
-                if (response.Success)
+                result.ResponseData = RawHidTransport.ExtractLogicalBody(responseReport);
+                result.ResponseSummary = ParseResponseType(result.ResponseData);
+                if (result.ResponseData != null && result.ResponseData.Length >= 2
+                    && result.ResponseData[0] == 0x10 && result.ResponseData[1] == 0x04)
                 {
-                    result.ResponseData = response.ResponseData;
-                    result.ResponseSummary = ParseResponseType(response.ResponseData);
-                    result.IsPositiveResponse = true;
+                    result.ResponseSummary = "DLE-EOT received (cancel acknowledged)";
+                    result.IsNegativeResponse = true;
+                }
+                else if (result.ResponseData != null && result.ResponseData.Length > 0
+                    && (result.ResponseData[0] == (byte)'N' || result.ResponseData[0] == (byte)'n'))
+                {
+                    result.IsNegativeResponse = true;
                 }
                 else
                 {
-                    result.ResponseSummary = $"Negative/Error: {response.ErrorMessage}";
-                    result.IsNegativeResponse = true;
-                    result.ErrorCode = response.ErrorMessage;
+                    result.IsPositiveResponse = true;
                 }
             }
             catch (Exception ex)
@@ -248,73 +281,11 @@ namespace GPN600_001_Testtool.Models.Cryptography
             return result;
         }
 
-        private async Task<FuzzResult> SendWithCustomRidAsync(byte[] payload, byte customRid)
+        private void EnsureRawHidMode()
         {
-            var result = new FuzzResult();
-            try
-            {
-                // Prepend bad R-ID to payload
-                byte[] packet = new byte[1 + payload.Length];
-                packet[0] = customRid;
-                Buffer.BlockCopy(payload, 0, packet, 1, payload.Length);
-
-                var response = await Task.Run(() =>
-                    _deviceManager.ExecuteCommand(packet, FuzzTimeoutMs));
-
-                result.GotResponse = true;
-                if (response.Success)
-                {
-                    result.ResponseData = response.ResponseData;
-                    result.ResponseSummary = ParseResponseType(response.ResponseData);
-                    result.IsPositiveResponse = true;
-                }
-                else
-                {
-                    result.ResponseSummary = $"Negative/Error: {response.ErrorMessage}";
-                    result.IsNegativeResponse = true;
-                    result.ErrorCode = response.ErrorMessage;
-                }
-            }
-            catch (Exception ex)
-            {
-                result.ResponseSummary = $"Exception: {ex.Message}";
-                result.CausedException = true;
-            }
-            return result;
-        }
-
-        private async Task<FuzzResult> SendRawAsync(byte[] rawBytes, string testName)
-        {
-            var result = new FuzzResult { TestName = testName };
-            try
-            {
-                var response = await Task.Run(() =>
-                    _deviceManager.ExecuteCommand(rawBytes, FuzzTimeoutMs));
-
-                result.GotResponse = true;
-                if (response.Success)
-                {
-                    result.ResponseData = response.ResponseData;
-                    result.ResponseSummary = ParseResponseType(response.ResponseData);
-                    // Check if response is DLE-EOT
-                    if (response.ResponseData != null && response.ResponseData.Length >= 2
-                        && response.ResponseData[0] == 0x10 && response.ResponseData[1] == 0x04)
-                        result.ResponseSummary = "DLE-EOT received (cancel acknowledged)";
-                    result.IsPositiveResponse = true;
-                }
-                else
-                {
-                    result.ResponseSummary = $"Negative/Error: {response.ErrorMessage}";
-                    result.IsNegativeResponse = true;
-                    result.ErrorCode = response.ErrorMessage;
-                }
-            }
-            catch (Exception ex)
-            {
-                result.ResponseSummary = $"Exception: {ex.Message}";
-                result.CausedException = true;
-            }
-            return result;
+            if (_deviceManager.IsConnected)
+                throw new InvalidOperationException(
+                    "Frame-level fuzzing requires exclusive raw-HID access. Disconnect the normal device connection first.");
         }
 
         private async Task<FuzzResult> SendCommandAsync(byte[] cmd, string testName)

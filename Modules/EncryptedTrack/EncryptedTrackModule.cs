@@ -18,7 +18,8 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
         public string SpecReference => "ASL-NP-37625-01 §8.17.9 §11";
         public CommandCatalog Catalog { get; } = new CommandCatalog();
 
-        private TextBox _bdkInput, _panInput, _pinBlockInput, _out;
+        private TextBox _bdkInput, _panInput, _pinBlockInput, _pinKsnInput, _out;
+        private ComboBox _hostKeyTypeCombo;
         private Button _btnMagNotification, _btnDukptDecrypt, _btnVerifyPinBlock;
 
         private EncryptedTrackService _service;
@@ -34,9 +35,21 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
             p.Children.Add(ModuleUi.Label(
                 "Prerequisites: DUKPT IPEK loaded + EMV L2 ReadRecord completed (for Cn5) or Mag swipe done (for §11)."));
 
-            // ── BDK input ──
+            // ── Host key input ──
+            p.Children.Add(ModuleUi.Label("Host key source:"));
+            _hostKeyTypeCombo = new ComboBox
+            {
+                Margin = new Thickness(0, 0, 0, 8),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 300
+            };
+            _hostKeyTypeCombo.Items.Add("BDK — derive IPEK and transaction key");
+            _hostKeyTypeCombo.Items.Add("IPEK — derive transaction key only");
+            _hostKeyTypeCombo.SelectedIndex = 0;
+            p.Children.Add(_hostKeyTypeCombo);
+
             p.Children.Add(ModuleUi.Label(
-                "BDK (32 hex / 16 bytes, DUKPT Base Derivation Key):"));
+                "BDK or IPEK (32 hex / 16 bytes):"));
             _bdkInput = ModuleUi.Input("");
             p.Children.Add(_bdkInput);
 
@@ -66,6 +79,11 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
                 "Encrypted PIN Block (16 hex / 8 bytes, from Online PIN Cp2):"));
             _pinBlockInput = ModuleUi.Input("");
             p.Children.Add(_pinBlockInput);
+
+            p.Children.Add(ModuleUi.Label(
+                "PIN Block KSN (20 hex / 10 bytes, from the same Online PIN Cp2 response):"));
+            _pinKsnInput = ModuleUi.Input("");
+            p.Children.Add(_pinKsnInput);
 
             // ── Button 3: Verify ISO9564 fmt-0 PIN Block ──
             _btnVerifyPinBlock = ModuleUi.PrimaryButton(
@@ -124,7 +142,7 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
 
                     if (result.Success)
                     {
-                        sb.AppendLine("→ Enter BDK above and click 'DUKPT decrypt track'.");
+                        sb.AppendLine("→ Enter the matching BDK or IPEK above and click 'DUKPT decrypt track'.");
                         _btnDukptDecrypt.IsEnabled = true;
                     }
                     else
@@ -164,21 +182,24 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
                 return;
             }
 
-            string bdkHex = _bdkInput.Text?.Trim().Replace(" ", "");
-            if (string.IsNullOrEmpty(bdkHex) || !Aes128Crypto.IsValidHexString(bdkHex, 16))
+            string hostKeyHex = _bdkInput.Text?.Trim().Replace(" ", "");
+            bool keyIsIpek = _hostKeyTypeCombo.SelectedIndex == 1;
+            string keyName = keyIsIpek ? "IPEK" : "BDK";
+            if (string.IsNullOrEmpty(hostKeyHex) || !Aes128Crypto.IsValidHexString(hostKeyHex, 16))
             {
-                _out.Text = "BDK required (32 hex characters / 16 bytes).";
+                _out.Text = $"{keyName} required (32 hex characters / 16 bytes).";
                 return;
             }
 
             try
             {
-                byte[] bdk = Aes128Crypto.HexStringToBytes(bdkHex);
+                byte[] hostKey = Aes128Crypto.HexStringToBytes(hostKeyHex);
 
                 var decrypted = EncryptedTrackService.DecryptTrackData(
                     _lastResult.EncryptedData,
                     _lastResult.Ksn,
-                    bdk);
+                    hostKey,
+                    keyIsIpek);
 
                 _lastDecrypted = decrypted;
 
@@ -186,8 +207,9 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
                 sb.AppendLine("DUKPT decrypt track:");
                 sb.AppendLine("══════════════════════════════");
                 sb.AppendLine($"  KSN: {Aes128Crypto.BytesToHexString(_lastResult.Ksn)}");
-                sb.AppendLine($"  BDK: {bdkHex}");
+                sb.AppendLine($"  {keyName}: {hostKeyHex}");
                 sb.AppendLine($"  Variant: 0000000000FF00000000000000FF0000");
+                sb.AppendLine("  Algorithm: ANSI X9.24-1 TDES DUKPT / TDES-CBC");
                 sb.AppendLine("══════════════════════════════");
 
                 if (decrypted.Success)
@@ -240,8 +262,11 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
         private void VerifyPinBlock()
         {
             string pan = _panInput.Text?.Trim().Replace(" ", "");
-            string bdkHex = _bdkInput.Text?.Trim().Replace(" ", "");
+            string hostKeyHex = _bdkInput.Text?.Trim().Replace(" ", "");
+            bool keyIsIpek = _hostKeyTypeCombo.SelectedIndex == 1;
+            string keyName = keyIsIpek ? "IPEK" : "BDK";
             string pinBlockHex = _pinBlockInput.Text?.Trim().Replace(" ", "");
+            string pinKsnHex = _pinKsnInput.Text?.Trim().Replace(" ", "");
 
             if (string.IsNullOrEmpty(pan) || pan.Length < 13)
             {
@@ -249,9 +274,9 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
                     + "PAN is auto-extracted from track decrypt, or enter manually.";
                 return;
             }
-            if (string.IsNullOrEmpty(bdkHex) || !Aes128Crypto.IsValidHexString(bdkHex, 16))
+            if (string.IsNullOrEmpty(hostKeyHex) || !Aes128Crypto.IsValidHexString(hostKeyHex, 16))
             {
-                _out.Text = "BDK required (32 hex characters / 16 bytes).";
+                _out.Text = $"{keyName} required (32 hex characters / 16 bytes).";
                 return;
             }
             if (string.IsNullOrEmpty(pinBlockHex) || !Aes128Crypto.IsValidHexString(pinBlockHex, 8))
@@ -260,23 +285,21 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
                     + "Get this from Online PIN tab → 'Get PIN Block DUKPT (Cp2)'.";
                 return;
             }
-
-            // Use KSN from last track result, or need one from Online PIN
-            byte[] ksn = _lastResult?.Ksn;
-            if (ksn == null || ksn.Length != 10)
+            if (string.IsNullOrEmpty(pinKsnHex) || !Aes128Crypto.IsValidHexString(pinKsnHex, 10))
             {
-                _out.Text = "No KSN available. Run 'Magnetic Data Notification (Cn5)' first\n"
-                    + "to get the KSN, or provide it from the Online PIN operation.";
+                _out.Text = "PIN Block KSN required (20 hex characters / 10 bytes).\n"
+                    + "Use the KSN returned with the same Online PIN Cp2 block.";
                 return;
             }
 
             try
             {
-                byte[] bdk = Aes128Crypto.HexStringToBytes(bdkHex);
+                byte[] hostKey = Aes128Crypto.HexStringToBytes(hostKeyHex);
                 byte[] pinBlock = Aes128Crypto.HexStringToBytes(pinBlockHex);
+                byte[] ksn = Aes128Crypto.HexStringToBytes(pinKsnHex);
 
                 string verifyResult = EncryptedTrackService.VerifyPinBlockFromTrack(
-                    pinBlock, ksn, bdk, pan);
+                    pinBlock, ksn, hostKey, pan, keyIsIpek);
 
                 var sb = new StringBuilder();
                 sb.AppendLine("Verify ISO9564 fmt-0 PIN Block:");
@@ -284,7 +307,7 @@ namespace GPN600_001_Testtool.Modules.EncryptedTrack
                 sb.AppendLine($"  KSN: {Aes128Crypto.BytesToHexString(ksn)}");
                 sb.AppendLine($"  Encrypted PIN Block: {pinBlockHex}");
                 sb.AppendLine($"  PAN: {pan}");
-                sb.AppendLine($"  BDK: {bdkHex}");
+                sb.AppendLine($"  {keyName}: {hostKeyHex}");
                 sb.AppendLine("══════════════════════════════");
                 sb.AppendLine();
                 sb.AppendLine("PIN Block Format: ISO 9564 Format 0");

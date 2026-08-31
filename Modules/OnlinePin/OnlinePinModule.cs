@@ -18,9 +18,9 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
         public string SpecReference => "ASL-NP-37625-01 §8.18 (online)";
         public CommandCatalog Catalog { get; } = new CommandCatalog();
 
-        private ComboBox _modeCombo, _digitsCombo;
+        private ComboBox _modeCombo, _digitsCombo, _hostKeyTypeCombo;
         private TextBox _panInput, _bdkInput, _out;
-        private Button _btnEnterPin, _btnGetPinBlockDukpt, _btnHostDukptVerify, _btnCancel;
+        private Button _btnCapturePan, _btnEnterPin, _btnGetPinBlockDukpt, _btnHostDukptVerify, _btnCancel;
 
         private OnlinePinService _service;
         private OnlinePinBlockResult _lastPinBlock;
@@ -60,6 +60,12 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
             _digitsCombo.SelectedIndex = 0;
             p.Children.Add(_digitsCombo);
 
+            _btnCapturePan = ModuleUi.PrimaryButton(
+                "Capture PAN — Swipe Card (C90/C22)",
+                (s, e) => CapturePanAsync(host));
+            _btnCapturePan.IsEnabled = host.Device.IsConnected;
+            p.Children.Add(_btnCapturePan);
+
             // ── Button 1: Enter PIN (Cp0) ──
             _btnEnterPin = ModuleUi.PrimaryButton(
                 "Enter PIN (Cp0)",
@@ -88,7 +94,19 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
             _panInput = ModuleUi.Input("4111111111111111");
             p.Children.Add(_panInput);
 
-            p.Children.Add(ModuleUi.Label("BDK (32 hex / 16 bytes, DUKPT Base Derivation Key):"));
+            p.Children.Add(ModuleUi.Label("Host key source:"));
+            _hostKeyTypeCombo = new ComboBox
+            {
+                Margin = new Thickness(0, 0, 0, 8),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 300
+            };
+            _hostKeyTypeCombo.Items.Add("BDK — derive IPEK and transaction key");
+            _hostKeyTypeCombo.Items.Add("IPEK — derive transaction key only");
+            _hostKeyTypeCombo.SelectedIndex = 0;
+            p.Children.Add(_hostKeyTypeCombo);
+
+            p.Children.Add(ModuleUi.Label("BDK or IPEK (32 hex / 16 bytes):"));
             _bdkInput = ModuleUi.Input("");
             p.Children.Add(_bdkInput);
 
@@ -104,6 +122,29 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
             p.Children.Add(_out);
 
             return ModuleUi.Scroll(p);
+        }
+
+        private async void CapturePanAsync(IModuleHost host)
+        {
+            _btnCapturePan.IsEnabled = false;
+            host.SetBusy("Capture PAN — swipe card");
+            try
+            {
+                var result = await host.Device.CapturePanAsync();
+                _out.Text = result.Success
+                    ? "PAN capture OK — magnetic data is buffered on the device.\n"
+                        + "Proceed to Enter PIN and retrieve Cp2 within the 99-second hold window."
+                    : $"PAN capture FAILED: {result.ErrorMessage}";
+            }
+            catch (Exception ex)
+            {
+                _out.Text = $"PAN capture exception: {ex.Message}";
+            }
+            finally
+            {
+                host.ClearBusy();
+                _btnCapturePan.IsEnabled = host.Device.IsConnected;
+            }
         }
 
         // ══════════════════════════════════════════════════════════
@@ -248,7 +289,7 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
                         + "══════════════════════════════\n\n"
                         + "PIN Block Format: ISO 9564 Format 0\n"
                         + "Encryption: DUKPT\n\n"
-                        + "→ Enter BDK + PAN below and click 'Host DUKPT verify' to decrypt.";
+                        + "→ Enter the matching host BDK or IPEK + PAN below and click 'Host DUKPT verify'.";
                 }
                 else
                 {
@@ -312,28 +353,31 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
             }
 
             string pan = _panInput.Text?.Trim().Replace(" ", "");
-            string bdkHex = _bdkInput.Text?.Trim().Replace(" ", "");
+            string hostKeyHex = _bdkInput.Text?.Trim().Replace(" ", "");
+            bool keyIsIpek = _hostKeyTypeCombo.SelectedIndex == 1;
+            string keyName = keyIsIpek ? "IPEK" : "BDK";
 
             if (string.IsNullOrEmpty(pan) || pan.Length < 13)
             {
                 _out.Text = "PAN required (at least 13 digits).";
                 return;
             }
-            if (string.IsNullOrEmpty(bdkHex) || !Aes128Crypto.IsValidHexString(bdkHex, 16))
+            if (string.IsNullOrEmpty(hostKeyHex) || !Aes128Crypto.IsValidHexString(hostKeyHex, 16))
             {
-                _out.Text = "BDK required (32 hex characters / 16 bytes).";
+                _out.Text = $"{keyName} required (32 hex characters / 16 bytes).";
                 return;
             }
 
             try
             {
-                byte[] bdk = Aes128Crypto.HexStringToBytes(bdkHex);
+                byte[] hostKey = Aes128Crypto.HexStringToBytes(hostKeyHex);
 
                 string verifyResult = OnlinePinService.VerifyPinBlock(
                     _lastPinBlock.EncryptedPinBlock,
                     _lastPinBlock.Ksn,
-                    bdk,
-                    pan);
+                    hostKey,
+                    pan,
+                    keyIsIpek);
 
                 _out.Text = "Host DUKPT verify:\n"
                     + "══════════════════════════════\n"
@@ -341,7 +385,7 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
                     + $"  Encrypted PIN Block: {Aes128Crypto.BytesToHexString(_lastPinBlock.EncryptedPinBlock)}\n"
                     + $"  MAC: {Aes128Crypto.BytesToHexString(_lastPinBlock.Mac)}\n"
                     + $"  PAN: {pan}\n"
-                    + $"  BDK: {bdkHex}\n"
+                    + $"  {keyName}: {hostKeyHex}\n"
                     + "══════════════════════════════\n"
                     + $"  {verifyResult}\n"
                     + "══════════════════════════════";
@@ -356,6 +400,7 @@ namespace GPN600_001_Testtool.Modules.OnlinePin
 
         public void OnConnectionChanged(bool isConnected)
         {
+            if (_btnCapturePan != null) _btnCapturePan.IsEnabled = isConnected;
             if (_btnEnterPin != null) _btnEnterPin.IsEnabled = isConnected;
             if (_btnCancel != null) _btnCancel.IsEnabled = isConnected;
             if (!isConnected)

@@ -9,8 +9,8 @@ namespace GPN600_001_Testtool.Models.Cryptography
 {
     /// <summary>
     /// EMV Level 2 Contact Transaction service.
-    /// ASL-NP-37625-01 §8.17: CnZ/CnA/CnB/CnC/CnD/CnE/CnF.
-    /// Flow: StoreTerminalCFG → StartPayment → ReadRecord → SetEMVConfig →
+    /// ASL-NP-37625-01 §8.17: Cn0/Cn6/CnZ/CnA/CnB/CnC/CnD/CnE/CnQ.
+    /// Flow: MemoryReset/SetDateTime → StoreTerminalCFG → StartPayment → ReadRecord → SetEMVConfig →
     ///       FirstActionAnalysis → SecondActionAnalysis → GetTransactionInfo.
     /// </summary>
     public class EmvL2Service
@@ -23,6 +23,42 @@ namespace GPN600_001_Testtool.Models.Cryptography
             _deviceManager = deviceManager
                 ?? throw new ArgumentNullException(nameof(deviceManager));
         }
+
+        #region ── §8.17.7/8 Initialize transaction (Cn0/Cn6) ──
+
+        public async Task<DeviceCommandResult> MemoryResetAsync()
+        {
+            return await ExecuteAsync(
+                new byte[] { (byte)'C', 0x6E, 0x30 },
+                "Cn0 (EMVMemoryReset)");
+        }
+
+        public async Task<DeviceCommandResult> SetDateTimeAsync(DateTime value)
+        {
+            if (value.Year < 2000 || value.Year > 2155)
+                return Fail("Device date year must be between 2000 and 2155.");
+
+            byte[] cmd =
+            {
+                (byte)'C', 0x6E, 0x36,
+                (byte)(value.Year - 1900),
+                (byte)value.Month,
+                (byte)value.Day,
+                (byte)value.Hour,
+                (byte)value.Minute,
+                (byte)Math.Min(value.Second, 59)
+            };
+            return await ExecuteAsync(cmd, "Cn6 (Set Date & Time)");
+        }
+
+        public async Task<DeviceCommandResult> InitializeTransactionAsync(DateTime value)
+        {
+            DeviceCommandResult reset = await MemoryResetAsync();
+            if (!reset.Success) return reset;
+            return await SetDateTimeAsync(value);
+        }
+
+        #endregion
 
         #region ── §8.17.1 StoreTerminalCFG (CnZ = 'C' 0x6E 0x5A) ──
 
@@ -395,39 +431,55 @@ namespace GPN600_001_Testtool.Models.Cryptography
             return result;
         }
 
+        public static byte[] BuildSecondActionAnalysisData(
+            IEnumerable<TlvEntry> issuerResponseTags,
+            ushort[] tcTags,
+            ushort[] aacTags)
+        {
+            var tags = issuerResponseTags != null
+                ? new List<TlvEntry>(issuerResponseTags)
+                : new List<TlvEntry>();
+            if (tags.Count > 255)
+                throw new ArgumentException("At most 255 issuer-response tags are supported.");
+
+            var data = new List<byte> { (byte)tags.Count };
+            foreach (TlvEntry entry in tags)
+            {
+                if (entry == null || entry.Value == null || entry.Value.Length > 255)
+                    throw new ArgumentException("Issuer-response tags require values of 0-255 bytes.");
+                data.Add((byte)(entry.Tag >> 8));
+                data.Add((byte)(entry.Tag & 0xFF));
+                data.Add((byte)entry.Value.Length);
+                data.AddRange(entry.Value);
+            }
+
+            AddTagRequestList(data, tcTags);
+            AddTagRequestList(data, aacTags);
+            return data.ToArray();
+        }
+
         #endregion
 
-        #region ── §8.17.8 GetTransactionInfo (CnF = 'C' 0x6E 0x46) ──
+        #region ── §8.17.11 GetTransactionInfo (CnQ = 'C' 0x6E 0x51) ──
 
         /// <summary>
-        /// Gets EMV tag information from the current transaction.
-        /// Command: 'C' 6EH 46H + tag list.
+        /// Gets fixed transaction information from the current EMV kernel state.
+        /// Command: 'C' 6EH 51H with no command data.
         /// </summary>
-        public async Task<DeviceCommandResult> GetTransactionInfoAsync(
-            ushort[] tagsToRequest)
+        public async Task<DeviceCommandResult> GetTransactionInfoAsync()
         {
-            var data = new List<byte>();
-
-            data.Add((byte)(tagsToRequest != null ? tagsToRequest.Length : 0));
-            if (tagsToRequest != null)
-                foreach (ushort t in tagsToRequest) { data.Add((byte)(t >> 8)); data.Add((byte)(t & 0xFF)); }
-
-            byte[] cmd = new byte[3 + data.Count];
-            cmd[0] = (byte)'C';
-            cmd[1] = 0x6E;
-            cmd[2] = 0x46;
-            data.CopyTo(cmd, 3);
+            byte[] cmd = { (byte)'C', 0x6E, 0x51 };
 
             _deviceManager.Log(LogLevel.INFO,
-                "Sending CnF (GetTransactionInfo)...");
+                "Sending CnQ (GetTransactionInfo)...");
 
             var result = await Task.Run(() =>
                 _deviceManager.ExecuteCommand(cmd, EmvTimeoutMs));
 
             if (result.Success)
-                _deviceManager.Log(LogLevel.SUCC, "CnF OK — transaction info received.");
+                _deviceManager.Log(LogLevel.SUCC, "CnQ OK — transaction info received.");
             else
-                _deviceManager.Log(LogLevel.ERROR, $"CnF failed: {result.ErrorMessage}");
+                _deviceManager.Log(LogLevel.ERROR, $"CnQ failed: {result.ErrorMessage}");
 
             return result;
         }
@@ -445,6 +497,69 @@ namespace GPN600_001_Testtool.Models.Cryptography
                 case 0x03: return "ARQC (Go Online)";
                 default: return $"Unknown (0x{resultByte:X2})";
             }
+        }
+
+        public static EmvReadRecordData ParseReadRecordResponse(byte[] response)
+        {
+            byte[] payload = ExtractPayload(response, 5);
+            if (payload == null || payload.Length < 21)
+                throw new FormatException("CnB payload is too short.");
+
+            int iccLength = (payload[0] << 8) | payload[1];
+            int offset = 2;
+            if (iccLength < 0 || offset + iccLength + 19 > payload.Length)
+                throw new FormatException("CnB ICC-data length exceeds the response payload.");
+
+            var parsed = new EmvReadRecordData
+            {
+                IccData = Slice(payload, offset, iccLength)
+            };
+            parsed.IccTags = ParseTlvData(parsed.IccData);
+            offset += iccLength;
+            parsed.Ksn = Slice(payload, offset, 10);
+            offset += 10;
+            int encryptedLength = payload[offset++];
+            if (offset + encryptedLength + 8 > payload.Length)
+                throw new FormatException("CnB encrypted-data length exceeds the response payload.");
+            parsed.EncryptedData = Slice(payload, offset, encryptedLength);
+            offset += encryptedLength;
+            parsed.Reserved = Slice(payload, offset, 8);
+            return parsed;
+        }
+
+        public static EmvActionAnalysisData ParseActionAnalysisResponse(byte[] response)
+        {
+            byte[] payload = ExtractPayload(response, 5);
+            if (payload == null || payload.Length < 21)
+                throw new FormatException("Action-analysis payload is too short.");
+
+            var parsed = new EmvActionAnalysisData { Result = payload[0] };
+            int offset = 1;
+            parsed.Ksn = Slice(payload, offset, 10);
+            offset += 10;
+            int encryptedLength = (payload[offset] << 8) | payload[offset + 1];
+            offset += 2;
+            if (offset + encryptedLength + 8 > payload.Length)
+                throw new FormatException("Action-analysis encrypted-data length exceeds the response payload.");
+            parsed.EncryptedData = Slice(payload, offset, encryptedLength);
+            offset += encryptedLength;
+            parsed.Reserved = Slice(payload, offset, 8);
+            return parsed;
+        }
+
+        public static EmvTransactionInfo ParseTransactionInfoResponse(byte[] response)
+        {
+            byte[] payload = ExtractPayload(response, 5);
+            if (payload == null || payload.Length < 9)
+                throw new FormatException("CnQ payload must contain TVR(5), TSI(2), PIN tries, and PIN-required.");
+
+            return new EmvTransactionInfo
+            {
+                Tvr = Slice(payload, 0, 5),
+                Tsi = Slice(payload, 5, 2),
+                PinTriesRemaining = payload[7],
+                PinRequired = payload[8]
+            };
         }
 
         /// <summary>
@@ -501,6 +616,36 @@ namespace GPN600_001_Testtool.Models.Cryptography
             buffer.AddRange(value);
         }
 
+        private static void AddTagRequestList(List<byte> buffer, ushort[] tags)
+        {
+            int count = tags != null ? tags.Length : 0;
+            if (count > 255) throw new ArgumentException("At most 255 requested tags are supported.");
+            buffer.Add((byte)count);
+            if (tags == null) return;
+            foreach (ushort tag in tags)
+            {
+                buffer.Add((byte)(tag >> 8));
+                buffer.Add((byte)(tag & 0xFF));
+            }
+        }
+
+        private async Task<DeviceCommandResult> ExecuteAsync(byte[] command, string name)
+        {
+            _deviceManager.Log(LogLevel.INFO, $"Sending {name}...");
+            DeviceCommandResult result = await Task.Run(() =>
+                _deviceManager.ExecuteCommand(command, EmvTimeoutMs));
+            _deviceManager.Log(result.Success ? LogLevel.SUCC : LogLevel.ERROR,
+                result.Success ? $"{name} OK." : $"{name} failed: {result.ErrorMessage}");
+            return result;
+        }
+
+        private static byte[] Slice(byte[] source, int offset, int length)
+        {
+            byte[] result = new byte[length];
+            if (length > 0) Buffer.BlockCopy(source, offset, result, 0, length);
+            return result;
+        }
+
         private static byte[] ExtractPayload(byte[] response, int offset)
         {
             if (response == null || response.Length <= offset) return null;
@@ -543,6 +688,31 @@ namespace GPN600_001_Testtool.Models.Cryptography
         public string ValueHex => Value != null
             ? Aes128Crypto.BytesToHexString(Value, true)
             : "";
+    }
+
+    public class EmvReadRecordData
+    {
+        public byte[] IccData { get; set; }
+        public List<TlvEntry> IccTags { get; set; }
+        public byte[] Ksn { get; set; }
+        public byte[] EncryptedData { get; set; }
+        public byte[] Reserved { get; set; }
+    }
+
+    public class EmvActionAnalysisData
+    {
+        public byte Result { get; set; }
+        public byte[] Ksn { get; set; }
+        public byte[] EncryptedData { get; set; }
+        public byte[] Reserved { get; set; }
+    }
+
+    public class EmvTransactionInfo
+    {
+        public byte[] Tvr { get; set; }
+        public byte[] Tsi { get; set; }
+        public byte PinTriesRemaining { get; set; }
+        public byte PinRequired { get; set; }
     }
 
     #endregion

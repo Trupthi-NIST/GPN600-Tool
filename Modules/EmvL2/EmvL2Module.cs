@@ -11,7 +11,7 @@ namespace GPN600_001_Testtool.Modules.EmvL2
 {
     /// <summary>
     /// EMV Level 2 Contact Transaction — ASL-NP-37625-01 §8.17.
-    /// Flow: CnZ → CnA → CnB → CnC → CnD → CnE → CnF.
+    /// Flow: Cn0/Cn6 → CnZ → CnA → CnB → CnC → CnD → CnE → CnQ.
     /// </summary>
     public class EmvL2Module : ITestModule
     {
@@ -27,10 +27,10 @@ namespace GPN600_001_Testtool.Modules.EmvL2
         private const string DefaultAmount = "000000000100";
         private const string DefaultAmountOther = "000000000000";
 
-        private Button _btnStoreCfg, _btnStartPayment, _btnReadRecord,
+        private Button _btnInitialize, _btnStoreCfg, _btnStartPayment, _btnReadRecord,
                        _btnSetConfig, _btnFirstAction, _btnSecondAction,
-                       _btnGetTransInfo, _btnRunAll;
-        private TextBox _aidInput, _amountInput, _out;
+                   _btnGetTransInfo;
+        private TextBox _aidInput, _amountInput, _issuerTagsInput, _out;
 
         private EmvL2Service _emvService;
 
@@ -49,11 +49,22 @@ namespace GPN600_001_Testtool.Modules.EmvL2
             _amountInput = ModuleUi.Input(DefaultAmount);
             p.Children.Add(_amountInput);
 
+            p.Children.Add(ModuleUi.Label(
+                "Issuer response tags for CnE (TAG=HEX, separated by semicolons):"));
+            _issuerTagsInput = ModuleUi.Input("008A=3030");
+            p.Children.Add(_issuerTagsInput);
+
             // ── Step buttons ──
+            _btnInitialize = ModuleUi.PrimaryButton(
+                "Step 0: EMV Memory Reset + Set Date/Time (Cn0/Cn6, §8.17.7-8)",
+                (s, e) => InitializeAsync(host));
+            _btnInitialize.IsEnabled = host.Device.IsConnected;
+            p.Children.Add(_btnInitialize);
+
             _btnStoreCfg = ModuleUi.PrimaryButton(
                 "Step 1: StoreTerminalCFG (CnZ, §8.17.1)",
                 (s, e) => StoreCfgAsync(host));
-            _btnStoreCfg.IsEnabled = host.Device.IsConnected;
+            _btnStoreCfg.IsEnabled = false;
             p.Children.Add(_btnStoreCfg);
 
             _btnStartPayment = ModuleUi.PrimaryButton(
@@ -87,7 +98,7 @@ namespace GPN600_001_Testtool.Modules.EmvL2
             p.Children.Add(_btnSecondAction);
 
             _btnGetTransInfo = ModuleUi.PrimaryButton(
-                "Step 7: GetTransactionInfo (CnF, §8.17.8)",
+                "Step 7: GetTransactionInfo (CnQ, §8.17.11)",
                 (s, e) => GetTransInfoAsync(host));
             _btnGetTransInfo.IsEnabled = false;
             p.Children.Add(_btnGetTransInfo);
@@ -97,6 +108,36 @@ namespace GPN600_001_Testtool.Modules.EmvL2
             p.Children.Add(_out);
 
             return ModuleUi.Scroll(p);
+        }
+
+        private async void InitializeAsync(IModuleHost host)
+        {
+            _btnInitialize.IsEnabled = false;
+            host.SetBusy("Cn0/Cn6 — Initialize EMV transaction");
+            try
+            {
+                EnsureService(host);
+                var result = await _emvService.InitializeTransactionAsync(DateTime.Now);
+                if (result.Success)
+                {
+                    _out.Text = "Cn0/Cn6 OK — EMV memory reset and device date/time updated.\n\n"
+                        + "→ Ready for Step 1: StoreTerminalCFG (CnZ).";
+                    _btnStoreCfg.IsEnabled = true;
+                }
+                else
+                {
+                    _out.Text = $"EMV initialization FAILED: {result.ErrorMessage}";
+                }
+            }
+            catch (Exception ex)
+            {
+                _out.Text = $"EMV initialization exception: {ex.Message}";
+            }
+            finally
+            {
+                host.ClearBusy();
+                _btnInitialize.IsEnabled = host.Device.IsConnected;
+            }
         }
 
         // ══════════════════════════════════════════════════════════
@@ -252,15 +293,16 @@ namespace GPN600_001_Testtool.Modules.EmvL2
 
                 if (result.Success)
                 {
-                    byte[] payload = ExtractPayload(result.ResponseData, 5);
-                    if (payload != null)
+                    var parsed = EmvL2Service.ParseReadRecordResponse(result.ResponseData);
+                    if (parsed != null)
                     {
-                        var tlvEntries = EmvL2Service.ParseTlvData(payload);
                         var sb = new System.Text.StringBuilder();
                         sb.AppendLine("CnB OK — Application data records:");
-                        sb.AppendLine($"  Total: {payload.Length} bytes");
+                        sb.AppendLine($"  ICC TLV data: {parsed.IccData.Length} bytes");
+                        sb.AppendLine($"  KSN: {Aes128Crypto.BytesToHexString(parsed.Ksn)}");
+                        sb.AppendLine($"  Encrypted magnetic-equivalent data: {parsed.EncryptedData.Length} bytes");
                         sb.AppendLine();
-                        foreach (var entry in tlvEntries)
+                        foreach (var entry in parsed.IccTags)
                             sb.AppendLine($"  Tag {entry.TagHex}: {entry.ValueHex}");
                         sb.AppendLine();
                         sb.AppendLine("→ Ready for Step 4: SetEMVConfig (CnC).");
@@ -378,21 +420,22 @@ namespace GPN600_001_Testtool.Modules.EmvL2
 
                 if (result.Success)
                 {
-                    byte[] payload = ExtractPayload(result.ResponseData, 5);
-                    if (payload != null && payload.Length >= 1)
+                    var parsed = EmvL2Service.ParseActionAnalysisResponse(result.ResponseData);
+                    if (parsed != null)
                     {
-                        string decision = EmvL2Service.ParseTransactionResult(payload[0]);
+                        string decision = EmvL2Service.ParseTransactionResult(parsed.Result);
                         _out.Text = $"CnD OK — Transaction Decision: {decision}\n"
-                            + $"  Raw response: {Aes128Crypto.BytesToHexString(payload)}\n\n";
+                            + $"  KSN: {Aes128Crypto.BytesToHexString(parsed.Ksn)}\n"
+                            + $"  Encrypted ICC data: {parsed.EncryptedData.Length} bytes\n\n";
 
-                        if (payload[0] == 0x03) // ARQC
+                        if (parsed.Result == 0x03) // ARQC
                             _out.Text += "Result = Go Online → Step 6: SecondActionAnalysis (CnE).";
-                        else if (payload[0] == 0x01) // TC
+                        else if (parsed.Result == 0x01) // TC
                             _out.Text += "Result = Approved Offline → Transaction complete.";
                         else
                             _out.Text += "Result = Declined → Transaction ended.";
 
-                        _btnSecondAction.IsEnabled = (payload[0] == 0x03);
+                        _btnSecondAction.IsEnabled = (parsed.Result == 0x03);
                         _btnGetTransInfo.IsEnabled = true;
                     }
                     else
@@ -428,16 +471,24 @@ namespace GPN600_001_Testtool.Modules.EmvL2
             {
                 EnsureService(host);
 
-                // In a real flow, you'd pass the issuer auth response here.
-                // For testing, send empty (or mock auth response code 0x3030 = "00" approved)
-                byte[] authResponse = new byte[] { 0x30, 0x30 }; // "00" = approved
+                List<TlvEntry> issuerTags = ParseIssuerTags(_issuerTagsInput.Text);
+                ushort[] resultTags =
+                {
+                    0x9F26, 0x9F27, 0x9F36, 0x0095, 0x9F10, 0x9F34
+                };
+                byte[] authResponse = EmvL2Service.BuildSecondActionAnalysisData(
+                    issuerTags, resultTags, resultTags);
 
                 var result = await _emvService.SecondActionAnalysisAsync(authResponse);
 
                 if (result.Success)
                 {
-                    _out.Text = "CnE OK — Second action analysis completed.\n\n"
-                        + "→ Step 7: GetTransactionInfo (CnF) for final data.";
+                    var parsed = EmvL2Service.ParseActionAnalysisResponse(result.ResponseData);
+                    _out.Text = "CnE OK — Second action analysis completed.\n"
+                        + $"  Result: {EmvL2Service.ParseTransactionResult(parsed.Result)}\n"
+                        + $"  KSN: {Aes128Crypto.BytesToHexString(parsed.Ksn)}\n"
+                        + $"  Encrypted ICC data: {parsed.EncryptedData.Length} bytes\n\n"
+                        + "→ Step 7: GetTransactionInfo (CnQ) for final state.";
                     _btnGetTransInfo.IsEnabled = true;
                 }
                 else
@@ -456,54 +507,37 @@ namespace GPN600_001_Testtool.Modules.EmvL2
         }
 
         // ══════════════════════════════════════════════════════════
-        // Step 7: GetTransactionInfo (CnF)
+        // Step 7: GetTransactionInfo (CnQ)
         // ══════════════════════════════════════════════════════════
 
         private async void GetTransInfoAsync(IModuleHost host)
         {
             _btnGetTransInfo.IsEnabled = false;
-            host.SetBusy("CnF — GetTransactionInfo");
+            host.SetBusy("CnQ — GetTransactionInfo");
             try
             {
                 EnsureService(host);
 
-                ushort[] tags = new ushort[]
-                {
-                    0x9F26, // Application Cryptogram
-                    0x9F27, // CID
-                    0x9F10, // Issuer Application Data
-                    0x9F36, // ATC
-                    0x0095, // TVR
-                    0x9F34, // CVM Results
-                };
-
-                var result = await _emvService.GetTransactionInfoAsync(tags);
+                var result = await _emvService.GetTransactionInfoAsync();
 
                 if (result.Success)
                 {
-                    byte[] payload = ExtractPayload(result.ResponseData, 5);
-                    if (payload != null)
-                    {
-                        var tlvEntries = EmvL2Service.ParseTlvData(payload);
-                        var sb = new System.Text.StringBuilder();
-                        sb.AppendLine("CnF OK — Transaction Info:");
-                        foreach (var entry in tlvEntries)
-                            sb.AppendLine($"  Tag {entry.TagHex}: {entry.ValueHex}");
-                        _out.Text = sb.ToString();
-                    }
-                    else
-                    {
-                        _out.Text = "CnF OK — no data returned.";
-                    }
+                    EmvTransactionInfo info = EmvL2Service.ParseTransactionInfoResponse(result.ResponseData);
+                    _out.Text = "CnQ OK — Transaction Info:\n"
+                        + $"  TVR: {Aes128Crypto.BytesToHexString(info.Tvr)}\n"
+                        + $"  TSI: {Aes128Crypto.BytesToHexString(info.Tsi)}\n"
+                        + $"  PIN tries remaining: {info.PinTriesRemaining}\n"
+                        + $"  PIN required: 0x{info.PinRequired:X2} "
+                        + (info.PinRequired == 0x01 ? "(requested)" : "(not requested)");
                 }
                 else
                 {
-                    _out.Text = $"CnF FAILED: {result.ErrorMessage}";
+                    _out.Text = $"CnQ FAILED: {result.ErrorMessage}";
                 }
             }
             catch (Exception ex)
             {
-                _out.Text = $"CnF Exception: {ex.Message}";
+                _out.Text = $"CnQ Exception: {ex.Message}";
             }
             finally
             {
@@ -516,9 +550,10 @@ namespace GPN600_001_Testtool.Modules.EmvL2
 
         public void OnConnectionChanged(bool isConnected)
         {
-            if (_btnStoreCfg != null) _btnStoreCfg.IsEnabled = isConnected;
+            if (_btnInitialize != null) _btnInitialize.IsEnabled = isConnected;
             if (!isConnected)
             {
+                if (_btnStoreCfg != null) _btnStoreCfg.IsEnabled = false;
                 if (_btnStartPayment != null) _btnStartPayment.IsEnabled = false;
                 if (_btnReadRecord != null) _btnReadRecord.IsEnabled = false;
                 if (_btnSetConfig != null) _btnSetConfig.IsEnabled = false;
@@ -541,6 +576,33 @@ namespace GPN600_001_Testtool.Modules.EmvL2
             byte[] p = new byte[response.Length - offset];
             Buffer.BlockCopy(response, offset, p, 0, p.Length);
             return p;
+        }
+
+        private static List<TlvEntry> ParseIssuerTags(string input)
+        {
+            var result = new List<TlvEntry>();
+            if (string.IsNullOrWhiteSpace(input)) return result;
+
+            string[] fields = input.Split(new[] { ';', ',', '\r', '\n' },
+                StringSplitOptions.RemoveEmptyEntries);
+            foreach (string field in fields)
+            {
+                string[] pair = field.Split('=');
+                if (pair.Length != 2)
+                    throw new FormatException($"Invalid issuer tag '{field.Trim()}'. Use TAG=HEX.");
+                string tagHex = pair[0].Trim();
+                string valueHex = pair[1].Trim().Replace(" ", "");
+                if (tagHex.Length != 4 || !Aes128Crypto.IsValidHexString(tagHex, 2))
+                    throw new FormatException($"Issuer tag '{tagHex}' must be exactly 4 hex characters.");
+                if (valueHex.Length > 510 || !Aes128Crypto.IsValidHexString(valueHex))
+                    throw new FormatException($"Issuer tag {tagHex} has invalid value hex.");
+                result.Add(new TlvEntry
+                {
+                    Tag = Convert.ToUInt16(tagHex, 16),
+                    Value = Aes128Crypto.HexStringToBytes(valueHex)
+                });
+            }
+            return result;
         }
     }
 }

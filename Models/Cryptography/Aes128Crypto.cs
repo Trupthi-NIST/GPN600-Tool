@@ -158,33 +158,269 @@ namespace GPN600_001_Testtool.Models.Cryptography
             }
         }
 
-        /// <summary>AES-CMAC (simplified — last block of CBC).</summary>
+        /// <summary>AES-CMAC per NIST SP 800-38B / RFC 4493.</summary>
         public static byte[] CalculateCmac(byte[] data, byte[] key)
         {
-            byte[] iv = new byte[16];
-            int blocks = (data.Length + 15) / 16;
-            byte[] padded = new byte[blocks * 16];
-            Buffer.BlockCopy(data, 0, padded, 0, data.Length);
-            if (data.Length < padded.Length)
-                padded[data.Length] = 0x80;
+            if (key == null || key.Length != 16)
+                throw new ArgumentException("CMAC key must be 16 bytes.", nameof(key));
+            if (data == null)
+                throw new ArgumentNullException(nameof(data));
 
-            byte[] encrypted = EncryptAesCbc(padded, key, iv);
-            byte[] mac = new byte[16];
-            Buffer.BlockCopy(encrypted, encrypted.Length - 16, mac, 0, 16);
-            return mac;
+            byte[] l = EncryptAesEcb(new byte[16], key);
+            byte[] k1 = CmacDouble(l);
+            byte[] k2 = CmacDouble(k1);
+
+            int blockCount = Math.Max(1, (data.Length + 15) / 16);
+            bool completeLastBlock = data.Length > 0 && data.Length % 16 == 0;
+            byte[] lastBlock = new byte[16];
+            int lastOffset = (blockCount - 1) * 16;
+
+            if (completeLastBlock)
+            {
+                Buffer.BlockCopy(data, lastOffset, lastBlock, 0, 16);
+                XorInPlace(lastBlock, k1);
+            }
+            else
+            {
+                int remaining = data.Length - lastOffset;
+                if (remaining > 0)
+                    Buffer.BlockCopy(data, lastOffset, lastBlock, 0, remaining);
+                lastBlock[remaining] = 0x80;
+                XorInPlace(lastBlock, k2);
+            }
+
+            byte[] state = new byte[16];
+            for (int block = 0; block < blockCount - 1; block++)
+            {
+                for (int i = 0; i < 16; i++)
+                    state[i] ^= data[(block * 16) + i];
+                state = EncryptAesEcb(state, key);
+            }
+
+            XorInPlace(state, lastBlock);
+            return EncryptAesEcb(state, key);
         }
 
-        /// <summary>Derive DUKPT working key from BDK + KSN (simplified).</summary>
+        /// <summary>
+        /// Derives the ANSI X9.24-1 two-key TDES DUKPT transaction key from a BDK and KSN.
+        /// </summary>
         public static byte[] DeriveDukptKey(byte[] bdk, byte[] ksn)
         {
-            if (bdk == null || bdk.Length != 16) return null;
-            if (ksn == null || ksn.Length != 10) return null;
+            byte[] ipek = DeriveDukptIpek(bdk, ksn);
+            try
+            {
+                return DeriveDukptKeyFromIpek(ipek, ksn);
+            }
+            finally
+            {
+                SecureClear(ipek);
+            }
+        }
 
-            byte[] ksnBlock = new byte[16];
-            Buffer.BlockCopy(ksn, 0, ksnBlock, 0, 8);
-            ksnBlock[7] &= 0xE0; // Clear counter bits
+        /// <summary>Derives a two-key TDES DUKPT IPEK from a BDK and 10-byte KSN.</summary>
+        public static byte[] DeriveDukptIpek(byte[] bdk, byte[] ksn)
+        {
+            ValidateDukptInputs(bdk, ksn, "BDK");
 
-            return EncryptAesEcb(ksnBlock, bdk);
+            byte[] maskedKsn = new byte[8];
+            Buffer.BlockCopy(ksn, 0, maskedKsn, 0, 8);
+            maskedKsn[7] &= 0xE0;
+
+            byte[] left = EncryptTripleDesEcb(maskedKsn, bdk);
+            byte[] maskedBdk = Xor(bdk, DukptKeyMask);
+            byte[] right = EncryptTripleDesEcb(maskedKsn, maskedBdk);
+            byte[] ipek = new byte[16];
+            Buffer.BlockCopy(left, 0, ipek, 0, 8);
+            Buffer.BlockCopy(right, 0, ipek, 8, 8);
+
+            SecureClear(maskedBdk);
+            SecureClear(left);
+            SecureClear(right);
+            return ipek;
+        }
+
+        /// <summary>Derives a transaction key from an already-provisioned IPEK and KSN.</summary>
+        public static byte[] DeriveDukptKeyFromIpek(byte[] ipek, byte[] ksn)
+        {
+            ValidateDukptInputs(ipek, ksn, "IPEK");
+
+            int counter = ((ksn[7] & 0x1F) << 16) | (ksn[8] << 8) | ksn[9];
+            byte[] ksnRegister = new byte[8];
+            Buffer.BlockCopy(ksn, 2, ksnRegister, 0, 8);
+            ksnRegister[5] &= 0xE0;
+            ksnRegister[6] = 0x00;
+            ksnRegister[7] = 0x00;
+
+            byte[] currentKey = (byte[])ipek.Clone();
+            for (int shiftRegister = 0x100000; shiftRegister > 0; shiftRegister >>= 1)
+            {
+                if ((counter & shiftRegister) == 0) continue;
+
+                ksnRegister[5] |= (byte)((shiftRegister >> 16) & 0x1F);
+                ksnRegister[6] |= (byte)((shiftRegister >> 8) & 0xFF);
+                ksnRegister[7] |= (byte)(shiftRegister & 0xFF);
+
+                byte[] nextKey = GenerateDukptKey(currentKey, ksnRegister);
+                SecureClear(currentKey);
+                currentKey = nextKey;
+            }
+
+            return currentKey;
+        }
+
+        /// <summary>Creates the PIN-encryption variant of a TDES DUKPT transaction key.</summary>
+        public static byte[] DeriveDukptPinKey(byte[] transactionKey)
+        {
+            ValidateDukptKey(transactionKey, nameof(transactionKey));
+            return Xor(transactionKey, DukptPinVariant);
+        }
+
+        /// <summary>
+        /// Creates the data-encryption key variant, including the standard one-way key step.
+        /// </summary>
+        public static byte[] DeriveDukptDataKey(byte[] transactionKey)
+        {
+            ValidateDukptKey(transactionKey, nameof(transactionKey));
+            byte[] variantKey = Xor(transactionKey, DukptDataVariant);
+            byte[] leftInput = new byte[8];
+            byte[] rightInput = new byte[8];
+            Buffer.BlockCopy(variantKey, 0, leftInput, 0, 8);
+            Buffer.BlockCopy(variantKey, 8, rightInput, 0, 8);
+            byte[] left = EncryptTripleDesEcb(leftInput, variantKey);
+            byte[] right = EncryptTripleDesEcb(rightInput, variantKey);
+            byte[] dataKey = new byte[16];
+            Buffer.BlockCopy(left, 0, dataKey, 0, 8);
+            Buffer.BlockCopy(right, 0, dataKey, 8, 8);
+
+            SecureClear(variantKey);
+            SecureClear(leftInput);
+            SecureClear(rightInput);
+            SecureClear(left);
+            SecureClear(right);
+            return dataKey;
+        }
+
+        public static byte[] EncryptTripleDesEcb(byte[] plaintext, byte[] key)
+        {
+            return TransformTripleDes(plaintext, key, CipherMode.ECB, new byte[8], true);
+        }
+
+        public static byte[] DecryptTripleDesEcb(byte[] ciphertext, byte[] key)
+        {
+            return TransformTripleDes(ciphertext, key, CipherMode.ECB, new byte[8], false);
+        }
+
+        public static byte[] DecryptTripleDesCbc(byte[] ciphertext, byte[] key, byte[] iv)
+        {
+            if (iv == null || iv.Length != 8)
+                throw new ArgumentException("TDES IV must be 8 bytes.", nameof(iv));
+            return TransformTripleDes(ciphertext, key, CipherMode.CBC, iv, false);
+        }
+
+        private static readonly byte[] DukptKeyMask = HexStringToBytes(
+            "C0C0C0C000000000C0C0C0C000000000");
+
+        private static readonly byte[] DukptPinVariant = HexStringToBytes(
+            "00000000000000FF00000000000000FF");
+
+        private static readonly byte[] DukptDataVariant = HexStringToBytes(
+            "0000000000FF00000000000000FF0000");
+
+        private static byte[] GenerateDukptKey(byte[] key, byte[] ksnRegister)
+        {
+            byte[] left = EncryptDukptRegister(Xor(key, DukptKeyMask), ksnRegister);
+            byte[] right = EncryptDukptRegister(key, ksnRegister);
+            byte[] result = new byte[16];
+            Buffer.BlockCopy(left, 0, result, 0, 8);
+            Buffer.BlockCopy(right, 0, result, 8, 8);
+            SecureClear(left);
+            SecureClear(right);
+            return result;
+        }
+
+        private static byte[] EncryptDukptRegister(byte[] key, byte[] register)
+        {
+            byte[] leftKey = new byte[8];
+            byte[] rightKey = new byte[8];
+            Buffer.BlockCopy(key, 0, leftKey, 0, 8);
+            Buffer.BlockCopy(key, 8, rightKey, 0, 8);
+            byte[] input = Xor(rightKey, register);
+            byte[] encrypted;
+            using (var des = DES.Create())
+            {
+                des.Key = leftKey;
+                des.Mode = CipherMode.ECB;
+                des.Padding = PaddingMode.None;
+                using (var transform = des.CreateEncryptor())
+                    encrypted = transform.TransformFinalBlock(input, 0, input.Length);
+            }
+
+            byte[] result = Xor(encrypted, rightKey);
+            SecureClear(leftKey);
+            SecureClear(rightKey);
+            SecureClear(input);
+            SecureClear(encrypted);
+            SecureClear(key);
+            return result;
+        }
+
+        private static byte[] TransformTripleDes(
+            byte[] input, byte[] key, CipherMode mode, byte[] iv, bool encrypt)
+        {
+            ValidateDukptKey(key, nameof(key));
+            if (input == null || input.Length == 0 || input.Length % 8 != 0)
+                throw new ArgumentException("TDES data must be a non-empty multiple of 8 bytes.", nameof(input));
+
+            using (var tdes = TripleDES.Create())
+            {
+                tdes.Key = key;
+                tdes.Mode = mode;
+                tdes.Padding = PaddingMode.None;
+                if (mode != CipherMode.ECB) tdes.IV = iv;
+                using (var transform = encrypt ? tdes.CreateEncryptor() : tdes.CreateDecryptor())
+                    return transform.TransformFinalBlock(input, 0, input.Length);
+            }
+        }
+
+        private static void ValidateDukptInputs(byte[] key, byte[] ksn, string keyName)
+        {
+            ValidateDukptKey(key, keyName);
+            if (ksn == null || ksn.Length != 10)
+                throw new ArgumentException("KSN must be 10 bytes.", nameof(ksn));
+        }
+
+        private static void ValidateDukptKey(byte[] key, string parameterName)
+        {
+            if (key == null || key.Length != 16)
+                throw new ArgumentException("Two-key TDES DUKPT key must be 16 bytes.", parameterName);
+        }
+
+        private static byte[] Xor(byte[] left, byte[] right)
+        {
+            if (left == null || right == null || left.Length != right.Length)
+                throw new ArgumentException("XOR operands must have equal lengths.");
+            byte[] result = new byte[left.Length];
+            for (int i = 0; i < result.Length; i++) result[i] = (byte)(left[i] ^ right[i]);
+            return result;
+        }
+
+        private static void XorInPlace(byte[] target, byte[] value)
+        {
+            for (int i = 0; i < target.Length; i++) target[i] ^= value[i];
+        }
+
+        private static byte[] CmacDouble(byte[] input)
+        {
+            byte[] output = new byte[16];
+            byte carry = 0;
+            for (int i = 15; i >= 0; i--)
+            {
+                byte nextCarry = (byte)((input[i] & 0x80) != 0 ? 1 : 0);
+                output[i] = (byte)((input[i] << 1) | carry);
+                carry = nextCarry;
+            }
+            if (carry != 0) output[15] ^= 0x87;
+            return output;
         }
     }
 }

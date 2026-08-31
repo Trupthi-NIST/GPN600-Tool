@@ -10,7 +10,7 @@ namespace GPN600_001_Testtool.Models.Cryptography
     /// Encrypted Track service.
     /// ASL-NP-37625-01 §8.17.9: Magnetic Data Notification (Cn5).
     /// ASL-NP-37625-01 §11.1: Encrypted Magnetic Track Data.
-    /// DUKPT encryption under Triple-DES-CBC (IV=8×0x00, PKCS#5 padding).
+    /// DUKPT encryption under Triple-DES-CBC (IV=8×0x00, random-byte padding).
     /// </summary>
     public class EncryptedTrackService
     {
@@ -167,7 +167,8 @@ namespace GPN600_001_Testtool.Models.Cryptography
         /// Returns decrypted plaintext (track data with sentinels).
         /// </summary>
         public static DecryptedTrackData DecryptTrackData(
-            byte[] encryptedData, byte[] ksn, byte[] bdk)
+            byte[] encryptedData, byte[] ksn, byte[] hostKey,
+            bool hostKeyIsIpek = false)
         {
             var result = new DecryptedTrackData();
 
@@ -181,32 +182,28 @@ namespace GPN600_001_Testtool.Models.Cryptography
                 result.Error = "Invalid KSN (must be 10 bytes).";
                 return result;
             }
-            if (bdk == null || bdk.Length != 16)
+            if (hostKey == null || hostKey.Length != 16)
             {
-                result.Error = "Invalid BDK (must be 16 bytes).";
+                result.Error = $"Invalid {(hostKeyIsIpek ? "IPEK" : "BDK")} (must be 16 bytes).";
+                return result;
+            }
+            if (encryptedData.Length % 8 != 0)
+            {
+                result.Error = "Encrypted track data length must be a multiple of 8 bytes for TDES.";
                 return result;
             }
 
+            byte[] transactionKey = null;
+            byte[] dataKey = null;
+            byte[] decrypted = null;
             try
             {
-                // 1. Derive IPEK from BDK + KSN
-                byte[] ipek = Aes128Crypto.DeriveDukptKey(bdk, ksn);
-                if (ipek == null)
-                {
-                    result.Error = "DUKPT key derivation failed.";
-                    return result;
-                }
-
-                // 2. Apply Data Encryption variant
-                // XOR IPEK with variant constant to get data encryption key
-                byte[] dataKey = new byte[16];
-                for (int i = 0; i < 16; i++)
-                    dataKey[i] = (byte)(ipek[i] ^ DataEncryptionVariant[i]);
-
-                // 3. Decrypt with Triple-DES-CBC (IV=8×0x00)
-                // For AES-based DUKPT, use AES-CBC with IV=16×0x00
-                byte[] iv = new byte[16];
-                byte[] decrypted = Aes128Crypto.DecryptAesCbc(encryptedData, dataKey, iv);
+                transactionKey = hostKeyIsIpek
+                    ? Aes128Crypto.DeriveDukptKeyFromIpek(hostKey, ksn)
+                    : Aes128Crypto.DeriveDukptKey(hostKey, ksn);
+                dataKey = Aes128Crypto.DeriveDukptDataKey(transactionKey);
+                decrypted = Aes128Crypto.DecryptTripleDesCbc(
+                    encryptedData, dataKey, new byte[8]);
 
                 if (decrypted == null)
                 {
@@ -214,11 +211,11 @@ namespace GPN600_001_Testtool.Models.Cryptography
                     return result;
                 }
 
-                // 4. Remove PKCS#5 padding
-                byte[] unpadded = RemovePkcs5Padding(decrypted);
+                // The final byte gives the pad length; preceding pad bytes are random.
+                byte[] unpadded = RemoveRandomPadding(decrypted);
                 if (unpadded == null)
                 {
-                    result.Error = "Invalid PKCS#5 padding.";
+                    result.Error = "Invalid encrypted-track padding length.";
                     return result;
                 }
 
@@ -236,6 +233,12 @@ namespace GPN600_001_Testtool.Models.Cryptography
                 result.Error = $"Decryption exception: {ex.Message}";
                 return result;
             }
+            finally
+            {
+                Aes128Crypto.SecureClear(transactionKey);
+                Aes128Crypto.SecureClear(dataKey);
+                Aes128Crypto.SecureClear(decrypted);
+            }
         }
 
         /// <summary>
@@ -243,9 +246,11 @@ namespace GPN600_001_Testtool.Models.Cryptography
         /// Used when PAN is extracted from decrypted track.
         /// </summary>
         public static string VerifyPinBlockFromTrack(
-            byte[] encryptedPinBlock, byte[] ksn, byte[] bdk, string pan)
+            byte[] encryptedPinBlock, byte[] ksn, byte[] hostKey, string pan,
+            bool hostKeyIsIpek = false)
         {
-            return OnlinePinService.VerifyPinBlock(encryptedPinBlock, ksn, bdk, pan);
+            return OnlinePinService.VerifyPinBlock(
+                encryptedPinBlock, ksn, hostKey, pan, hostKeyIsIpek);
         }
 
         #endregion
@@ -314,17 +319,11 @@ namespace GPN600_001_Testtool.Models.Cryptography
             }
         }
 
-        private static byte[] RemovePkcs5Padding(byte[] data)
+        private static byte[] RemoveRandomPadding(byte[] data)
         {
             if (data == null || data.Length == 0) return null;
             int padLen = data[data.Length - 1];
-            if (padLen < 1 || padLen > 16 || padLen > data.Length) return null;
-
-            // Verify padding bytes
-            for (int i = data.Length - padLen; i < data.Length; i++)
-            {
-                if (data[i] != padLen) return null;
-            }
+            if (padLen < 1 || padLen > 8 || padLen > data.Length) return null;
 
             byte[] unpadded = new byte[data.Length - padLen];
             Buffer.BlockCopy(data, 0, unpadded, 0, unpadded.Length);

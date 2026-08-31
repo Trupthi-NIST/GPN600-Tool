@@ -39,11 +39,20 @@ namespace GPN600_001_Testtool.Models.Cryptography
 
         /// <summary>
         /// CGT payload: wraps Kwp (PIN key) under Ke. Spec p.21 specifies the same
-        /// D0144D0AB00N0000 header as Kwa (D0 / B). Confirmed by team ‚Äî auth flow used D0.
+        /// D0144D0AB00N0000 header as Kwa (D0 / B). Confirmed by team ‚Ä? auth flow used D0.
         /// </summary>
         public static byte[] EncryptKwpKeyAes128(byte[] kbpk, byte[] keyData, string portName = null)
         {
             return EncryptKeyBlock(kbpk, keyData, BuildHeader("D0", 'B'), portName);
+        }
+
+        /// <summary>
+        /// C475D payload: wraps the ICC working key Kwi under Ke.
+        /// Header per ASL-NP-37625-03 Åò6.7: D0144E0AN00N0000.
+        /// </summary>
+        public static byte[] EncryptKwiKeyAes128(byte[] kbpk, byte[] keyData, string portName = null)
+        {
+            return EncryptKeyBlock(kbpk, keyData, BuildHeader("E0", 'N'), portName);
         }
 
         private static byte[] BuildHeader(string keyUsage, char modeOfUse)

@@ -32,6 +32,8 @@ namespace GPN600_001_Testtool.Modules.Fuzzing
 
             p.Children.Add(ModuleUi.Label(
                 "Tests device robustness against malformed packets.\n"
+                + "LEN, R-ID and DLE/EOT are raw 64-byte HID tests: disconnect the normal device connection first.\n"
+                + "Undefined cm/pm is a command-level test and requires the normal connection.\n"
                 + "Expected: device rejects with Negative response (error 01/02/03).\n"
                 + "PASS = proper rejection. FAIL = accepted invalid input. CRASH = exception."));
 
@@ -39,21 +41,21 @@ namespace GPN600_001_Testtool.Modules.Fuzzing
             _btnLenMutation = ModuleUi.PrimaryButton(
                 "LEN field mutation",
                 (s, e) => LenMutationAsync(host));
-            _btnLenMutation.IsEnabled = host.Device.IsConnected;
+            _btnLenMutation.IsEnabled = true;
             p.Children.Add(_btnLenMutation);
 
             // ── Button 2: R-ID Toggle ──
             _btnRidToggle = ModuleUi.PrimaryButton(
                 "R-ID Toggle",
                 (s, e) => RidToggleAsync(host));
-            _btnRidToggle.IsEnabled = host.Device.IsConnected;
+            _btnRidToggle.IsEnabled = true;
             p.Children.Add(_btnRidToggle);
 
             // ── Button 3: DLE-EOT Injection ──
             _btnDleEot = ModuleUi.PrimaryButton(
                 "DLE-EOT Injection",
                 (s, e) => DleEotInjectionAsync(host));
-            _btnDleEot.IsEnabled = host.Device.IsConnected;
+            _btnDleEot.IsEnabled = true;
             p.Children.Add(_btnDleEot);
 
             // ── Button 4: Undefined cm/pm sweep ──
@@ -94,7 +96,7 @@ namespace GPN600_001_Testtool.Modules.Fuzzing
             finally
             {
                 host.ClearBusy();
-                _btnLenMutation.IsEnabled = host.Device.IsConnected;
+                _btnLenMutation.IsEnabled = true;
             }
         }
 
@@ -122,7 +124,7 @@ namespace GPN600_001_Testtool.Modules.Fuzzing
             finally
             {
                 host.ClearBusy();
-                _btnRidToggle.IsEnabled = host.Device.IsConnected;
+                _btnRidToggle.IsEnabled = true;
             }
         }
 
@@ -150,7 +152,7 @@ namespace GPN600_001_Testtool.Modules.Fuzzing
             finally
             {
                 host.ClearBusy();
-                _btnDleEot.IsEnabled = host.Device.IsConnected;
+                _btnDleEot.IsEnabled = true;
             }
         }
 
@@ -186,11 +188,10 @@ namespace GPN600_001_Testtool.Modules.Fuzzing
 
         public void OnConnectionChanged(bool isConnected)
         {
-            if (_btnLenMutation != null) _btnLenMutation.IsEnabled = isConnected;
-            if (_btnRidToggle != null) _btnRidToggle.IsEnabled = isConnected;
-            if (_btnDleEot != null) _btnDleEot.IsEnabled = isConnected;
+            if (_btnLenMutation != null) _btnLenMutation.IsEnabled = true;
+            if (_btnRidToggle != null) _btnRidToggle.IsEnabled = true;
+            if (_btnDleEot != null) _btnDleEot.IsEnabled = true;
             if (_btnCmPmSweep != null) _btnCmPmSweep.IsEnabled = isConnected;
-            if (!isConnected) _service = null;
         }
 
         private void EnsureService(IModuleHost host)

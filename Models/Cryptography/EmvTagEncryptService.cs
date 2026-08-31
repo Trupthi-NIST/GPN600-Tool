@@ -72,8 +72,8 @@ namespace GPN600_001_Testtool.Models.Cryptography
         }
 
         /// <summary>
-        /// Builds a TR-31 key block for Kwi (144 ASCII chars).
-        /// Encrypted using Ke with AES-ECB.
+        /// Builds a TR-31 version-D key block for Kwi (144 ASCII chars).
+        /// The KBEK/KBMK are derived from Ke and the block is authenticated with AES-CMAC.
         /// </summary>
         public static string BuildTr31KeyBlock(byte[] kwi, byte[] ke)
         {
@@ -82,42 +82,10 @@ namespace GPN600_001_Testtool.Models.Cryptography
             if (ke == null || ke.Length != 16)
                 throw new ArgumentException("Ke must be 16 bytes.");
 
-            // TR-31 Header (16 ASCII chars)
-            string header = "D0144E0AN00N0000";
-
-            // Key data to encrypt: length(2) + key(16) + padding(14) = 32 bytes
-            byte[] keyData = new byte[32];
-            keyData[0] = 0x00;
-            keyData[1] = 0x10; // 16 bytes
-            Buffer.BlockCopy(kwi, 0, keyData, 2, 16);
-
-            // Fill padding with random
-            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create())
-            {
-                byte[] padding = new byte[14];
-                rng.GetBytes(padding);
-                Buffer.BlockCopy(padding, 0, keyData, 18, 14);
-            }
-
-            // Encrypt with Ke using AES-ECB
-            byte[] encryptedKey = Aes128Crypto.EncryptAesEcb(keyData, ke);
-
-            // MAC: CMAC over header + encrypted key
-            byte[] macInput = new byte[16 + encryptedKey.Length];
-            Buffer.BlockCopy(Encoding.ASCII.GetBytes(header), 0, macInput, 0, 16);
-            Buffer.BlockCopy(encryptedKey, 0, macInput, 16, encryptedKey.Length);
-            byte[] mac = Aes128Crypto.CalculateCmac(macInput, ke);
-
-            // Build final: header(16) + encrypted hex(64) + mac hex(32) + pad to 144
-            string encHex = Aes128Crypto.BytesToHexString(encryptedKey, false);
-            string macHex = Aes128Crypto.BytesToHexString(mac, false);
-
-            string block = header + encHex + macHex;
-
-            while (block.Length < 144)
-                block += "0";
-
-            return block.Substring(0, 144);
+            byte[] block = Tr31Aes128Crypto.EncryptKwiKeyAes128(ke, kwi);
+            if (block.Length != 144)
+                throw new InvalidOperationException($"TR-31 Kwi block must be 144 bytes, got {block.Length}.");
+            return Encoding.ASCII.GetString(block);
         }
 
         #endregion
@@ -203,6 +171,8 @@ namespace GPN600_001_Testtool.Models.Cryptography
                 return null;
             if (kwi == null || kwi.Length != 16)
                 return null;
+            if (encryptedData.Length % 16 != 0)
+                return null;
 
             byte[] iv = new byte[16];
             byte[] decrypted = Aes128Crypto.DecryptAesCbc(encryptedData, kwi, iv);
@@ -211,7 +181,7 @@ namespace GPN600_001_Testtool.Models.Cryptography
                 return null;
 
             int valueLength = (decrypted[0] << 8) | decrypted[1];
-            if (valueLength <= 0 || valueLength > decrypted.Length - 2)
+            if (valueLength < 0 || valueLength > decrypted.Length - 2)
                 return null;
 
             byte[] value = new byte[valueLength];

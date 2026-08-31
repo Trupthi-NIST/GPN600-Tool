@@ -4,6 +4,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using GPN600_001_Testtool.Models.Cryptography;
+using Microsoft.Win32;
 
 namespace GPN600_001_Testtool.Modules.KtLoad
 {
@@ -25,6 +26,9 @@ namespace GPN600_001_Testtool.Modules.KtLoad
         private const string DefaultKt = "68B0200D04CE453768B65D0185792692";
 
         private TextBox _ktInput;
+        private TextBox _hostCertPathInput;
+        private TextBox _caCertPathInput;
+        private PasswordBox _hostCertPasswordInput;
         private TextBox _out;
         private Button _btnBindStart;
         private Button _btnBindExecute;
@@ -41,6 +45,29 @@ namespace GPN600_001_Testtool.Modules.KtLoad
             var p = ModuleUi.Panel();
             p.Children.Add(ModuleUi.Header(
                 "Temporary Key (Kt) Injection — TR-34", SpecReference));
+
+            p.Children.Add(ModuleUi.Label("KDH host certificate (.pfx, ECDSA P-256 with private key):"));
+            _hostCertPathInput = ModuleUi.Input("");
+            p.Children.Add(_hostCertPathInput);
+            p.Children.Add(ModuleUi.PrimaryButton(
+                "Browse KDH Certificate...",
+                (s, e) => BrowseCertificate(_hostCertPathInput, "PFX certificates (*.pfx)|*.pfx|All files (*.*)|*.*")));
+
+            p.Children.Add(ModuleUi.Label("KDH certificate password:"));
+            _hostCertPasswordInput = new PasswordBox
+            {
+                Margin = new Thickness(0, 0, 0, 8),
+                Width = 450,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            p.Children.Add(_hostCertPasswordInput);
+
+            p.Children.Add(ModuleUi.Label("Device certificate CA (.cer/.crt, optional but recommended):"));
+            _caCertPathInput = ModuleUi.Input("");
+            p.Children.Add(_caCertPathInput);
+            p.Children.Add(ModuleUi.PrimaryButton(
+                "Browse Device CA Certificate...",
+                (s, e) => BrowseCertificate(_caCertPathInput, "Certificate files (*.cer;*.crt)|*.cer;*.crt|All files (*.*)|*.*")));
 
             // ── Kt input ──
             p.Children.Add(ModuleUi.Label(
@@ -155,11 +182,8 @@ namespace GPN600_001_Testtool.Modules.KtLoad
                 else
                 {
                     _out.Text = "Cc2 FAILED — device rejected host certificate.\n\n"
-                        + "Likely cause: using self-signed placeholder certificate.\n"
-                        + "Replace with the actual certificate from Nidec:\n"
-                        + "  1. Get .pfx file from Nidec\n"
-                        + "  2. Update HostCertPath in KTKeyInjection.cs\n"
-                        + "  3. Update HostCertPassword in KTKeyInjection.cs";
+                        + "Verify that the selected KDH certificate is trusted by the device\n"
+                        + "and belongs to the TR-34 environment provisioned in firmware.";
                 }
             }
             catch (Exception ex)
@@ -304,7 +328,7 @@ namespace GPN600_001_Testtool.Modules.KtLoad
                 // Creates a fresh KTKeyInjection instance for the full flow.
                 // ExecuteKtInjectionAsync handles all 4 steps internally
                 // and cleans up certificates/state in its finally block.
-                var ktInjection = new KTKeyInjection(host.Device);
+                var ktInjection = CreateKtInjection(host);
                 byte[] kcv = await ktInjection.ExecuteKtInjectionAsync(kt);
 
                 if (kcv != null)
@@ -372,7 +396,33 @@ namespace GPN600_001_Testtool.Modules.KtLoad
         private void EnsureKtInjectionCreated(IModuleHost host)
         {
             if (_ktInjection == null)
-                _ktInjection = new KTKeyInjection(host.Device);
+                _ktInjection = CreateKtInjection(host);
+        }
+
+        private KTKeyInjection CreateKtInjection(IModuleHost host)
+        {
+            string hostPath = _hostCertPathInput.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(hostPath))
+                throw new InvalidOperationException("Select the TR-34 KDH host certificate (.pfx) first.");
+
+            string caPath = _caCertPathInput.Text?.Trim();
+            return new KTKeyInjection(
+                host.Device,
+                hostPath,
+                _hostCertPasswordInput.Password,
+                string.IsNullOrWhiteSpace(caPath) ? null : caPath);
+        }
+
+        private static void BrowseCertificate(TextBox target, string filter)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Filter = filter,
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dialog.ShowDialog() == true)
+                target.Text = dialog.FileName;
         }
 
         private void SetAllButtonsEnabled(bool enabled)
